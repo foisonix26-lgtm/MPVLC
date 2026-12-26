@@ -17,7 +17,7 @@ jobs:
 
       - name: Apply the patch
         run: |
-          git apply --verbose mpvium-lock-subtitles.patch
+          git apply --verbose mpvium-lock-subtitles.patch mpvium-tabs.patch
           # Sign the project's optimised "preview" build so that it can be installed.
           sed -i 's/signingConfig = null/signingConfig = signingConfigs.getByName("debug")/' app/build.gradle.kts
 
@@ -29,6 +29,14 @@ jobs:
 
       - name: Install compile SDK
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2"'
+
+      - name: Restore permanent signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "Add the KEYSTORE_B64 secret first"; exit 1; }
+          mkdir -p "$HOME/.android"
+          echo "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
 
       - name: Build APK
         run: |

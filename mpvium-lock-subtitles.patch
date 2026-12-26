@@ -1,0 +1,853 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index ee0b17c..c852a50 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -2,6 +2,8 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:tools="http://schemas.android.com/tools">
+ 
++    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
++    <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission
+@@ -258,6 +260,11 @@
+         </activity>
+         <activity android:name=".presentation.crash.CrashActivity" />
+ 
++        <activity
++            android:name=".security.LockActivity"
++            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
++            android:exported="false" />
++
+         <activity
+             android:name=".ui.mediainfo.MediaInfoActivity"
+             android:exported="true"
+diff --git a/app/src/main/java/app/aryan447/mpvium/App.kt b/app/src/main/java/app/aryan447/mpvium/App.kt
+index 14b02b6..ef81086 100644
+--- a/app/src/main/java/app/aryan447/mpvium/App.kt
++++ b/app/src/main/java/app/aryan447/mpvium/App.kt
+@@ -23,6 +23,7 @@ class App : Application() {
+ 
+   override fun onCreate() {
+     super.onCreate()
++    app.aryan447.mpvium.security.AppLock.init(this)
+ 
+     // Initialize Koin
+     startKoin {
+diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
+index 5cddfcc..10b8eef 100644
+--- a/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
++++ b/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
+@@ -41,6 +41,15 @@ class SubtitlesPreferences(
+   val muteAwareCaptions = preferenceStore.getBoolean("sub_mute_aware_captions", false)
+   val subtitleScope = preferenceStore.getEnum("sub_scope", SubtitleScope.PER_TITLE)
+ 
++  // Single-line scrolling mode. Separate from the original style settings above.
++  val flowMode = preferenceStore.getBoolean("sub_flow_mode", false)
++  val flowTextSize = preferenceStore.getInt("sub_flow_text_size", 18)
++  val flowTextColor = preferenceStore.getInt("sub_flow_text_color", 0xFFFFD700.toInt())
++  val flowBottomPercent = preferenceStore.getInt("sub_flow_bottom_percent", 8)
++  val flowScrollSpeed = preferenceStore.getInt("sub_flow_scroll_speed", 60)
++  val flowAutoScroll = preferenceStore.getBoolean("sub_flow_auto_scroll", true)
++  val flowBackground = preferenceStore.getBoolean("sub_flow_background", false)
++
+   val overrideAssSubs = preferenceStore.getBoolean("sub_override_ass")
+   val scaleByWindow = preferenceStore.getBoolean("sub_scale_by_window", true)
+ 
+diff --git a/app/src/main/java/app/aryan447/mpvium/security/AppLock.kt b/app/src/main/java/app/aryan447/mpvium/security/AppLock.kt
+new file mode 100644
+index 0000000..0ab2b93
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/security/AppLock.kt
+@@ -0,0 +1,106 @@
++package app.aryan447.mpvium.security
++
++import android.app.Activity
++import android.app.Application
++import android.content.Context
++import android.content.Intent
++import android.content.SharedPreferences
++import android.os.Build
++import android.os.Bundle
++import android.os.SystemClock
++import app.aryan447.mpvium.presentation.crash.CrashActivity
++import java.util.Collections
++import java.util.IdentityHashMap
++
++/**
++ * App-wide lock state. Stored in its own file so that settings export/import can never
++ * switch the lock on or off.
++ */
++object AppLock {
++  private lateinit var prefs: SharedPreferences
++  private val visible: MutableSet<Activity> = Collections.newSetFromMap(IdentityHashMap())
++  private var backgroundedAt = 0L
++
++  var locked = false
++    private set
++
++  var enabled: Boolean
++    get() = prefs.getBoolean("enabled", false)
++    set(value) {
++      prefs.edit().putBoolean("enabled", value).apply()
++      if (!value) locked = false
++      visible.forEach(::protectRecents)
++    }
++
++  var timeoutSeconds: Int
++    get() = prefs.getInt("timeout_seconds", 0)
++    set(value) = prefs.edit().putInt("timeout_seconds", value).apply()
++
++  fun init(app: Application) {
++    prefs = app.getSharedPreferences("app_lock_state", Context.MODE_PRIVATE)
++    locked = enabled
++    app.registerActivityLifecycleCallbacks(
++      object : Application.ActivityLifecycleCallbacks {
++        override fun onActivityCreated(activity: Activity, state: Bundle?) = protectRecents(activity)
++
++        override fun onActivityStarted(activity: Activity) {
++          if (!activity.isInPictureInPictureMode) markVisible(activity)
++        }
++
++        override fun onActivityResumed(activity: Activity) = showLockIfNeeded(activity)
++
++        override fun onActivityStopped(activity: Activity) = markHidden(activity)
++
++        override fun onActivityPaused(activity: Activity) = Unit
++
++        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
++
++        override fun onActivityDestroyed(activity: Activity) {
++          visible.remove(activity)
++        }
++      },
++    )
++  }
++
++  fun unlock() {
++    locked = false
++    backgroundedAt = 0L
++  }
++
++  /** A picture-in-picture window does not count as the app being open. */
++  fun onPictureInPictureChanged(activity: Activity, inPip: Boolean, stillStarted: Boolean) {
++    if (inPip) {
++      markHidden(activity)
++    } else if (stillStarted) {
++      markVisible(activity)
++      showLockIfNeeded(activity)
++    }
++  }
++
++  private fun markVisible(activity: Activity) {
++    if (visible.isEmpty() && backgroundedAt != 0L) {
++      if (enabled && SystemClock.elapsedRealtime() - backgroundedAt >= timeoutSeconds * 1000L) locked = true
++      backgroundedAt = 0L
++    }
++    visible.add(activity)
++  }
++
++  private fun markHidden(activity: Activity) {
++    if (visible.remove(activity) && visible.isEmpty() && !activity.isChangingConfigurations) {
++      backgroundedAt = SystemClock.elapsedRealtime()
++    }
++  }
++
++  private fun showLockIfNeeded(activity: Activity) {
++    if (!enabled || !locked) return
++    if (activity is LockActivity || activity is CrashActivity || activity.isInPictureInPictureMode) return
++    // NO_USER_ACTION stops the player from treating this as "Home" and entering PiP.
++    activity.startActivity(
++      Intent(activity, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION),
++    )
++  }
++
++  private fun protectRecents(activity: Activity) {
++    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(!enabled)
++  }
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/security/LockActivity.kt b/app/src/main/java/app/aryan447/mpvium/security/LockActivity.kt
+new file mode 100644
+index 0000000..765803d
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/security/LockActivity.kt
+@@ -0,0 +1,157 @@
++@file:Suppress("DEPRECATION")
++
++package app.aryan447.mpvium.security
++
++import android.content.Context
++import android.hardware.fingerprint.FingerprintManager
++import android.os.Bundle
++import android.os.CancellationSignal
++import androidx.activity.ComponentActivity
++import androidx.activity.OnBackPressedCallback
++import androidx.activity.compose.setContent
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Fingerprint
++import androidx.compose.material3.Button
++import androidx.compose.material3.Icon
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.unit.dp
++import app.aryan447.mpvium.R
++import app.aryan447.mpvium.ui.theme.MpviumTheme
++
++/**
++ * Fingerprint-only screen. BiometricPrompt cannot exclude face or iris, so this uses the
++ * deprecated FingerprintManager. There is deliberately no PIN or password path.
++ */
++class LockActivity : ComponentActivity() {
++  private var message by mutableStateOf("")
++  private var scanning by mutableStateOf(false)
++  private var cancellation: CancellationSignal? = null
++
++  private val confirmOnly by lazy { intent.getBooleanExtra(EXTRA_CONFIRM, false) }
++
++  override fun onCreate(savedInstanceState: Bundle?) {
++    super.onCreate(savedInstanceState)
++    onBackPressedDispatcher.addCallback(
++      this,
++      object : OnBackPressedCallback(true) {
++        override fun handleOnBackPressed() {
++          if (confirmOnly) finish() else moveTaskToBack(true)
++        }
++      },
++    )
++    setContent {
++      MpviumTheme {
++        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
++          Column(
++            modifier = Modifier.fillMaxSize().padding(32.dp),
++            horizontalAlignment = Alignment.CenterHorizontally,
++            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
++          ) {
++            Icon(
++              Icons.Filled.Fingerprint,
++              contentDescription = null,
++              modifier = Modifier.size(72.dp),
++              tint = MaterialTheme.colorScheme.primary,
++            )
++            Text(stringResource(R.string.app_lock_prompt), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
++            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
++            if (!scanning) {
++              Button(onClick = ::startScan) { Text(stringResource(R.string.app_lock_retry)) }
++            }
++          }
++        }
++      }
++    }
++  }
++
++  override fun onResume() {
++    super.onResume()
++    if (!confirmOnly && !AppLock.locked) finish() else startScan()
++  }
++
++  override fun onPause() {
++    cancellation?.cancel()
++    cancellation = null
++    scanning = false
++    super.onPause()
++  }
++
++  private fun startScan() {
++    cancellation?.cancel()
++    val manager = getSystemService(FingerprintManager::class.java)
++    val problem = unavailableReason(this)
++    if (manager == null || problem != null) {
++      scanning = false
++      message = getString(problem ?: R.string.app_lock_no_hardware)
++      return
++    }
++    val signal = CancellationSignal().also { cancellation = it }
++    scanning = true
++    message = getString(R.string.app_lock_touch_sensor)
++    val callback =
++      object : FingerprintManager.AuthenticationCallback() {
++        override fun onAuthenticationSucceeded(result: FingerprintManager.AuthenticationResult?) {
++          if (signal.isCanceled) return
++          if (confirmOnly) setResult(RESULT_OK) else AppLock.unlock()
++          finish()
++        }
++
++        override fun onAuthenticationFailed() {
++          message = getString(R.string.app_lock_not_recognised)
++        }
++
++        override fun onAuthenticationHelp(helpCode: Int, helpString: CharSequence?) {
++          message = helpString?.toString().orEmpty()
++        }
++
++        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
++          if (signal.isCanceled) return
++          scanning = false
++          message =
++            when (errorCode) {
++              FingerprintManager.FINGERPRINT_ERROR_LOCKOUT -> getString(R.string.app_lock_lockout)
++              FingerprintManager.FINGERPRINT_ERROR_LOCKOUT_PERMANENT -> getString(R.string.app_lock_lockout_permanent)
++              else -> errString?.toString().orEmpty()
++            }
++        }
++      }
++    try {
++      manager.authenticate(null, signal, 0, callback, null)
++    } catch (e: SecurityException) {
++      scanning = false
++      message = getString(R.string.app_lock_no_hardware)
++    }
++  }
++
++  companion object {
++    const val EXTRA_CONFIRM = "confirm_only"
++
++    /** Null when a fingerprint can be scanned, otherwise the string that explains why not. */
++    fun unavailableReason(context: Context): Int? {
++      val manager = context.getSystemService(FingerprintManager::class.java)
++      return try {
++        when {
++          manager == null || !manager.isHardwareDetected -> R.string.app_lock_no_hardware
++          !manager.hasEnrolledFingerprints() -> R.string.app_lock_none_enrolled
++          else -> null
++        }
++      } catch (e: SecurityException) {
++        R.string.app_lock_no_hardware
++      }
++    }
++  }
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt
+new file mode 100644
+index 0000000..e6e2f49
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt
+@@ -0,0 +1,166 @@
++package app.aryan447.mpvium.ui.player
++
++import androidx.compose.animation.Crossfade
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.MarqueeAnimationMode
++import androidx.compose.foundation.background
++import androidx.compose.foundation.basicMarquee
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.BoxWithConstraints
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.DisposableEffect
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.Shadow
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.text.rememberTextMeasurer
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import `is`.xyz.mpv.propFlow
++import app.aryan447.mpvium.preferences.SubtitlesPreferences
++import app.aryan447.mpvium.preferences.preference.collectAsState
++import org.koin.compose.koinInject
++
++/**
++ * While the single-line overlay is drawing, mpv's own subtitle is hidden. Code that reads or
++ * writes "sub-visibility" goes through here so it still sees what the viewer chose.
++ */
++object FlowSubtitles {
++  var hidingNative = false
++    private set
++
++  var userVisible by mutableStateOf(true)
++    private set
++
++  fun isVisible(): Boolean =
++    if (hidingNative) userVisible else MpvPlayer.mpvOrNull?.getPropertyBoolean("sub-visibility") ?: true
++
++  fun setVisible(visible: Boolean) {
++    if (hidingNative) userVisible = visible else MpvPlayer.mpvOrNull?.setPropertyBoolean("sub-visibility", visible)
++  }
++
++  internal fun take() {
++    userVisible = isVisible()
++    hidingNative = true
++    MpvPlayer.mpvOrNull?.setPropertyBoolean("sub-visibility", false)
++  }
++
++  internal fun release() {
++    hidingNative = false
++    MpvPlayer.mpvOrNull?.setPropertyBoolean("sub-visibility", userVisible)
++  }
++}
++
++// ASS/SSA and image subtitles stay with the original renderer.
++private val PLAIN_TEXT_CODECS = setOf("subrip", "srt", "webvtt", "mov_text", "text")
++
++private val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")
++
++@Composable
++fun FlowSubtitleOverlay(
++  viewModel: PlayerViewModel,
++  allowed: Boolean,
++) {
++  val preferences = koinInject<SubtitlesPreferences>()
++  val enabled by preferences.flowMode.collectAsState()
++  val tracks by viewModel.subtitleTracks.collectAsState()
++  if (!enabled || !allowed || tracks.isEmpty() || !MpvPlayer.isReady) return
++
++  val sid by MpvPlayer.mpv.propFlow<String>("sid").collectAsState()
++  val codec = tracks.find { it.id == sid?.toIntOrNull() }?.codec?.lowercase()
++  if (codec !in PLAIN_TEXT_CODECS) return
++
++  DisposableEffect(Unit) {
++    FlowSubtitles.take()
++    onDispose { FlowSubtitles.release() }
++  }
++  // "yes" after our "no" can only come from a script or key binding: treat it as a toggle.
++  LaunchedEffect(Unit) {
++    var sawHidden = false
++    MpvPlayer.mpv.propFlow<Boolean>("sub-visibility").collect { value ->
++      if (value == false) {
++        sawHidden = true
++      } else if (value == true && sawHidden) {
++        sawHidden = false
++        FlowSubtitles.setVisible(!FlowSubtitles.userVisible)
++        MpvPlayer.mpvOrNull?.setPropertyBoolean("sub-visibility", false)
++      }
++    }
++  }
++
++  // sub-text follows mpv's timing, so subtitle delay and speed still apply.
++  val raw by MpvPlayer.mpv.propFlow<String>("sub-text").collectAsState()
++  val line = if (FlowSubtitles.userVisible) raw?.replace(LINE_BREAKS, " ")?.trim().orEmpty() else ""
++
++  val size by preferences.flowTextSize.collectAsState()
++  val color by preferences.flowTextColor.collectAsState()
++  val bottomPercent by preferences.flowBottomPercent.collectAsState()
++  val speed by preferences.flowScrollSpeed.collectAsState()
++  val autoScroll by preferences.flowAutoScroll.collectAsState()
++  val boxed by preferences.flowBackground.collectAsState()
++
++  BoxWithConstraints(Modifier.fillMaxSize()) {
++    val density = LocalDensity.current
++    val measurer = rememberTextMeasurer()
++    val widthPx = constraints.maxWidth - with(density) { 48.dp.toPx() }
++    val bottom = with(density) { (constraints.maxHeight * bottomPercent / 100f).toDp() }
++    val style =
++      TextStyle(
++        color = Color(color),
++        fontSize = size.sp,
++        shadow = if (boxed) null else Shadow(Color.Black, Offset(3f, 3f), 6f),
++      )
++
++    Box(
++      Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = bottom),
++      contentAlignment = Alignment.Center,
++    ) {
++      Crossfade(targetState = line, animationSpec = tween(120), label = "flowSubtitle") { text ->
++        if (text.isEmpty()) return@Crossfade
++        // With scrolling off, shrink a long line until it fits instead of cutting it.
++        val fit =
++          if (autoScroll) {
++            1f
++          } else {
++            val needed = measurer.measure(text, style, softWrap = false, maxLines = 1).size.width
++            (widthPx / needed).coerceAtMost(1f) * if (needed > widthPx) 0.97f else 1f
++          }
++        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
++          val scroll =
++            if (autoScroll) {
++              Modifier.basicMarquee(
++                iterations = Int.MAX_VALUE,
++                animationMode = MarqueeAnimationMode.Immediately,
++                initialDelayMillis = 700,
++                repeatDelayMillis = 1000,
++                velocity = speed.dp,
++              )
++            } else {
++              Modifier
++            }
++          Box(scroll) {
++            Text(
++              text = text,
++              maxLines = 1,
++              softWrap = false,
++              style = style.copy(fontSize = (size * fit).sp),
++              modifier = if (boxed) Modifier.background(Color(0x99000000)).padding(horizontal = 6.dp) else Modifier,
++            )
++          }
++        }
++      }
++    }
++  }
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerActivity.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerActivity.kt
+index b4bb510..4647378 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerActivity.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerActivity.kt
+@@ -1,5 +1,7 @@
+ package app.aryan447.mpvium.ui.player
+ 
++import androidx.compose.runtime.setValue
++import androidx.compose.runtime.getValue
+ import android.app.ActivityManager
+ import android.content.BroadcastReceiver
+ import android.content.ComponentCallbacks2
+@@ -669,6 +671,8 @@ class PlayerActivity :
+     finish()
+   }
+ 
++  private var inPipForSubtitles by androidx.compose.runtime.mutableStateOf(false)
++
+   private fun setupPlayerControls() {
+     val isTv = app.aryan447.mpvium.utils.DeviceUtils.isTv(this)
+     binding.controls.setContent {
+@@ -685,6 +689,8 @@ class PlayerActivity :
+           }
+         }
+         MpviumTheme {
++          // Drawn first so that the controls stay on top of the subtitle.
++          FlowSubtitleOverlay(viewModel = viewModel, allowed = !inPipForSubtitles)
+           PlayerControls(
+             viewModel = viewModel,
+             onBackPress = {
+@@ -3517,6 +3523,12 @@ class PlayerActivity :
+     pipHelper.onPictureInPictureModeChanged(isInPictureInPictureMode)
+ 
+     binding.controls.alpha = if (isInPictureInPictureMode) 0f else 1f
++    inPipForSubtitles = isInPictureInPictureMode
++    app.aryan447.mpvium.security.AppLock.onPictureInPictureChanged(
++      this,
++      isInPictureInPictureMode,
++      lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED),
++    )
+ 
+     runCatching {
+       if (isInPictureInPictureMode) {
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerViewModel.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerViewModel.kt
+index 7b47d5f..08a339e 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerViewModel.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerViewModel.kt
+@@ -2483,13 +2483,13 @@ class PlayerViewModel(
+     viewModelScope.launch(Dispatchers.IO) {
+       val currentPos = pos ?: MpvPlayer.mpv.getPropertyInt("time-pos") ?: 0
+       val target = (currentPos - CLARIFY_REWIND_SECONDS).coerceAtLeast(0)
+-      val subVis = MpvPlayer.mpv.getPropertyBoolean("sub-visibility") ?: true
++      val subVis = FlowSubtitles.isVisible()
+       val currentSid = MpvPlayer.mpv.getPropertyInt("sid") ?: 0
+ 
+       if (clarifyRewindState == null) {
+         var activatedId: Int? = null
+         if (!subVis) {
+-          MpvPlayer.mpv.setPropertyBoolean("sub-visibility", true)
++          FlowSubtitles.setVisible(true)
+         }
+         if (currentSid <= 0) {
+           val firstTrack = subtitleTracks.value.firstOrNull { it.id > 0 }
+@@ -2539,7 +2539,7 @@ class PlayerViewModel(
+     if (restoreSubtitles && state != null) {
+       viewModelScope.launch(Dispatchers.IO) {
+         if (!state.previousSubVisibility) {
+-          MpvPlayer.mpv.setPropertyBoolean("sub-visibility", false)
++          FlowSubtitles.setVisible(false)
+         }
+         if (state.activatedTrackId != null && state.previousSid <= 0) {
+           MpvPlayer.mpv.setPropertyString("sid", "no")
+@@ -2840,12 +2840,12 @@ class PlayerViewModel(
+     viewModelScope.launch(Dispatchers.IO) {
+       if (isMutedOrZero) {
+         if (muteAutoSubState == null) {
+-          val subVis = MpvPlayer.mpv.getPropertyBoolean("sub-visibility") ?: true
++          val subVis = FlowSubtitles.isVisible()
+           val currentSid = MpvPlayer.mpv.getPropertyInt("sid") ?: 0
+           if (!subVis || currentSid <= 0) {
+             var activatedId: Int? = null
+             if (!subVis) {
+-              MpvPlayer.mpv.setPropertyBoolean("sub-visibility", true)
++              FlowSubtitles.setVisible(true)
+             }
+             if (currentSid <= 0) {
+               val firstTrack = subtitleTracks.value.firstOrNull { it.id > 0 }
+@@ -2866,7 +2866,7 @@ class PlayerViewModel(
+         val saved = muteAutoSubState ?: return@launch
+         muteAutoSubState = null
+         if (!saved.previousSubVisibility) {
+-          MpvPlayer.mpv.setPropertyBoolean("sub-visibility", false)
++          FlowSubtitles.setVisible(false)
+         }
+         if (saved.activatedTrackId != null && saved.previousSid <= 0) {
+           MpvPlayer.mpv.setPropertyString("sid", "no")
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/AppLockPreferenceCard.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/AppLockPreferenceCard.kt
+new file mode 100644
+index 0000000..3e50908
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/AppLockPreferenceCard.kt
+@@ -0,0 +1,85 @@
++package app.aryan447.mpvium.ui.preferences
++
++import android.app.Activity
++import android.content.Intent
++import android.widget.Toast
++import androidx.activity.compose.rememberLauncherForActivityResult
++import androidx.activity.result.contract.ActivityResultContracts
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Fingerprint
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.AnnotatedString
++import app.aryan447.mpvium.R
++import app.aryan447.mpvium.security.AppLock
++import app.aryan447.mpvium.security.LockActivity
++import me.zhanghai.compose.preference.ProvidePreferenceLocals
++
++@Composable
++fun AppLockPreferenceCard() {
++  val context = LocalContext.current
++  var enabled by rememberSaveable { mutableStateOf(AppLock.enabled) }
++  var timeout by rememberSaveable { mutableIntStateOf(AppLock.timeoutSeconds) }
++  var target by rememberSaveable { mutableStateOf(false) }
++
++  // Turning the lock on or off needs a successful scan, so it cannot be enabled on a
++  // phone where the sensor does not work with this app.
++  val confirm =
++    rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
++      if (result.resultCode == Activity.RESULT_OK) {
++        AppLock.enabled = target
++        enabled = target
++      }
++    }
++  val timeoutLabels =
++    mapOf(
++      0 to stringResource(R.string.app_lock_immediately),
++      30 to stringResource(R.string.app_lock_after_30s),
++      60 to stringResource(R.string.app_lock_after_1m),
++      300 to stringResource(R.string.app_lock_after_5m),
++    )
++
++  ProvidePreferenceLocals {
++    PreferenceCard {
++      HapticSwitchPreference(
++        value = enabled,
++        onValueChange = { wanted ->
++          val problem = LockActivity.unavailableReason(context)
++          if (problem != null) {
++            Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
++          } else {
++            target = wanted
++            confirm.launch(Intent(context, LockActivity::class.java).putExtra(LockActivity.EXTRA_CONFIRM, true))
++          }
++        },
++        title = { Text(stringResource(R.string.app_lock_title)) },
++        summary = {
++          Text(stringResource(R.string.app_lock_summary), color = MaterialTheme.colorScheme.onSurfaceVariant)
++        },
++        icon = { PreferenceRowIcon(icon = Icons.Filled.Fingerprint) },
++      )
++      if (enabled) {
++        PreferenceDivider()
++        ExpressiveListPreference(
++          value = timeout,
++          onValueChange = {
++            AppLock.timeoutSeconds = it
++            timeout = it
++          },
++          values = timeoutLabels.keys.toList(),
++          valueToText = { AnnotatedString(timeoutLabels[it].orEmpty()) },
++          title = { Text(stringResource(R.string.app_lock_delay)) },
++          summary = { Text(timeoutLabels[timeout].orEmpty()) },
++        )
++      }
++    }
++  }
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt
+index 9f46e52..036a024 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt
+@@ -293,6 +293,12 @@ object PreferencesScreen : Screen {
+                     )
+                   }
+                   if (section.isSystemSection) {
++                    item {
++                      PreferenceSectionHeader(title = stringResource(R.string.app_lock_section))
++                    }
++                    item {
++                      AppLockPreferenceCard()
++                    }
+                     item {
+                       Spacer(modifier = Modifier.height(6.dp))
+                       PreferenceCard {
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/SubtitlesPreferencesScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/SubtitlesPreferencesScreen.kt
+index 0ea3219..6d68f98 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/SubtitlesPreferencesScreen.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/SubtitlesPreferencesScreen.kt
+@@ -198,6 +198,13 @@ object SubtitlesPreferencesScreen : Screen {
+               .fillMaxSize()
+               .padding(padding),
+         ) {
++          item {
++            PreferenceSectionHeader(title = stringResource(R.string.flow_sub_section))
++          }
++          item {
++            FlowSubtitleSettingsCard(preferences)
++          }
++
+           // === GENERAL SECTION ===
+           item {
+             PreferenceSectionHeader(title = stringResource(R.string.general), count = 7)
+@@ -1122,3 +1129,85 @@ private fun explainLanguageDisplayName(code: String): String {
+   if (code.isBlank()) return stringResource(R.string.pref_explain_translation_lang_system)
+   return java.util.Locale(code).displayLanguage.replaceFirstChar { it.uppercase() }
+ }
++
++@Composable
++private fun FlowSubtitleSettingsCard(preferences: SubtitlesPreferences) {
++  val flowMode by preferences.flowMode.collectAsState()
++  val textSize by preferences.flowTextSize.collectAsState()
++  val textColor by preferences.flowTextColor.collectAsState()
++  val bottom by preferences.flowBottomPercent.collectAsState()
++  val speed by preferences.flowScrollSpeed.collectAsState()
++  val autoScroll by preferences.flowAutoScroll.collectAsState()
++  val background by preferences.flowBackground.collectAsState()
++  val colors =
++    mapOf(
++      0xFFFFD700.toInt() to stringResource(R.string.flow_sub_gold),
++      0xFFFFFF00.toInt() to stringResource(R.string.flow_sub_yellow),
++      0xFFFFFFFF.toInt() to stringResource(R.string.flow_sub_white),
++      0xFF00FFFF.toInt() to stringResource(R.string.flow_sub_cyan),
++    )
++  val original = stringResource(R.string.flow_sub_original)
++  val single = stringResource(R.string.flow_sub_single)
++
++  PreferenceCard {
++    ExpressiveListPreference(
++      value = flowMode,
++      onValueChange = { preferences.flowMode.set(it) },
++      values = listOf(false, true),
++      valueToText = { androidx.compose.ui.text.AnnotatedString(if (it) single else original) },
++      title = { Text(stringResource(R.string.flow_sub_mode)) },
++      summary = { Text(if (flowMode) single else original) },
++    )
++    if (flowMode) {
++      PreferenceDivider()
++      me.zhanghai.compose.preference.SliderPreference(
++        value = textSize.toFloat(),
++        onValueChange = { preferences.flowTextSize.set(it.toInt()) },
++        sliderValue = textSize.toFloat(),
++        onSliderValueChange = { preferences.flowTextSize.set(it.toInt()) },
++        valueRange = 12f..40f,
++        title = { Text(stringResource(R.string.flow_sub_size)) },
++        summary = { Text("$textSize sp") },
++      )
++      ExpressiveListPreference(
++        value = textColor,
++        onValueChange = { preferences.flowTextColor.set(it) },
++        values = colors.keys.toList(),
++        valueToText = { androidx.compose.ui.text.AnnotatedString(colors[it].orEmpty()) },
++        title = { Text(stringResource(R.string.flow_sub_color)) },
++        summary = { Text(colors[textColor].orEmpty()) },
++      )
++      me.zhanghai.compose.preference.SliderPreference(
++        value = bottom.toFloat(),
++        onValueChange = { preferences.flowBottomPercent.set(it.toInt()) },
++        sliderValue = bottom.toFloat(),
++        onSliderValueChange = { preferences.flowBottomPercent.set(it.toInt()) },
++        valueRange = 0f..70f,
++        title = { Text(stringResource(R.string.flow_sub_position)) },
++        summary = { Text("$bottom%") },
++      )
++      HapticSwitchPreference(
++        value = autoScroll,
++        onValueChange = { preferences.flowAutoScroll.set(it) },
++        title = { Text(stringResource(R.string.flow_sub_autoscroll)) },
++        summary = { Text(stringResource(R.string.flow_sub_autoscroll_summary)) },
++      )
++      me.zhanghai.compose.preference.SliderPreference(
++        value = speed.toFloat(),
++        onValueChange = { preferences.flowScrollSpeed.set(it.toInt()) },
++        sliderValue = speed.toFloat(),
++        onSliderValueChange = { preferences.flowScrollSpeed.set(it.toInt()) },
++        valueRange = 20f..150f,
++        enabled = autoScroll,
++        title = { Text(stringResource(R.string.flow_sub_speed)) },
++        summary = { Text("$speed dp/s") },
++      )
++      HapticSwitchPreference(
++        value = background,
++        onValueChange = { preferences.flowBackground.set(it) },
++        title = { Text(stringResource(R.string.flow_sub_background)) },
++        summary = { Text(stringResource(R.string.flow_sub_background_summary)) },
++      )
++    }
++  }
++}
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index b190e5e..fbd0fe1 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1177,4 +1177,36 @@
+   <string name="pref_playback_engine_mpv_summary">Always use libmpv (mpv.conf, Lua scripts, shaders, ASS/SSA)</string>
+   <string name="pref_playback_engine_media3">Media3 (Native)</string>
+   <string name="pref_playback_engine_media3_summary">Always use Android Media3 / ExoPlayer for hardware Dolby Vision and HDR</string>
++    <string name="app_lock_section">Security</string>
++    <string name="app_lock_title">Lock with fingerprint</string>
++    <string name="app_lock_summary">Unlock the app with your fingerprint only. There is no PIN or password option.</string>
++    <string name="app_lock_delay">Lock after leaving the app</string>
++    <string name="app_lock_immediately">Immediately</string>
++    <string name="app_lock_after_30s">30 seconds</string>
++    <string name="app_lock_after_1m">1 minute</string>
++    <string name="app_lock_after_5m">5 minutes</string>
++    <string name="app_lock_prompt">Unlock with your fingerprint</string>
++    <string name="app_lock_touch_sensor">Touch the fingerprint sensor</string>
++    <string name="app_lock_retry">Try again</string>
++    <string name="app_lock_not_recognised">Fingerprint not recognised. Try again.</string>
++    <string name="app_lock_no_hardware">No working fingerprint sensor is available. The app stays locked.</string>
++    <string name="app_lock_none_enrolled">No fingerprint is enrolled. Add one in your phone settings. If that is not possible, only clearing this app\'s data removes the lock, which erases its data.</string>
++    <string name="app_lock_lockout">Too many attempts. Wait 30 seconds, then try again.</string>
++    <string name="app_lock_lockout_permanent">Fingerprint is disabled. Lock your phone, unlock it with your screen lock, then return here.</string>
++    <string name="flow_sub_section">Single-line subtitles</string>
++    <string name="flow_sub_mode">Subtitle display mode</string>
++    <string name="flow_sub_original">Original</string>
++    <string name="flow_sub_single">FlowTube single-line (SRT, VTT and other plain text)</string>
++    <string name="flow_sub_size">Text size</string>
++    <string name="flow_sub_color">Text colour</string>
++    <string name="flow_sub_gold">Gold</string>
++    <string name="flow_sub_yellow">Yellow</string>
++    <string name="flow_sub_white">White</string>
++    <string name="flow_sub_cyan">Cyan</string>
++    <string name="flow_sub_position">Height above bottom</string>
++    <string name="flow_sub_autoscroll">Automatic scrolling</string>
++    <string name="flow_sub_autoscroll_summary">When off, long lines shrink to fit.</string>
++    <string name="flow_sub_speed">Scrolling speed</string>
++    <string name="flow_sub_background">Text background</string>
++    <string name="flow_sub_background_summary">When off, a shadow is used.</string>
+ </resources>

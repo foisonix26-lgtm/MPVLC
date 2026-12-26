@@ -198,7 +198,7 @@ index 8dbd7df..5bfa6f7 100644
    // Replace show/movie title text in player controls with its official title logo when available.
    val showPlayerTitleLogo = preferenceStore.getBoolean("show_player_title_logo", true)
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
-index 10b8eef..b5bca47 100644
+index 10b8eef..b1389bb 100644
 --- a/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
 @@ -20,11 +20,11 @@ class SubtitlesPreferences(
@@ -216,7 +216,7 @@ index 10b8eef..b5bca47 100644
  
    val textColor = preferenceStore.getInt("sub_color_text", Color.White.toArgb())
  
-@@ -36,16 +36,23 @@ class SubtitlesPreferences(
+@@ -36,7 +36,7 @@ class SubtitlesPreferences(
  
    val justification = preferenceStore.getEnum("sub_justify", SubtitleJustification.Auto)
    val subPos = preferenceStore.getInt("sub_pos", 100)
@@ -225,21 +225,20 @@ index 10b8eef..b5bca47 100644
    val autoPositionAboveSeekbar = preferenceStore.getBoolean("sub_auto_position_above_seekbar", true)
    val muteAwareCaptions = preferenceStore.getBoolean("sub_mute_aware_captions", false)
    val subtitleScope = preferenceStore.getEnum("sub_scope", SubtitleScope.PER_TITLE)
- 
+@@ -44,8 +44,15 @@ class SubtitlesPreferences(
    // Single-line scrolling mode. Separate from the original style settings above.
    val flowMode = preferenceStore.getBoolean("sub_flow_mode", false)
--  val flowTextSize = preferenceStore.getInt("sub_flow_text_size", 18)
+   val flowTextSize = preferenceStore.getInt("sub_flow_text_size", 18)
 -  val flowTextColor = preferenceStore.getInt("sub_flow_text_color", 0xFFFFD700.toInt())
 -  val flowBottomPercent = preferenceStore.getInt("sub_flow_bottom_percent", 8)
-+  val flowTextSize = preferenceStore.getInt("sub_flow_text_size", 13)
-+  val flowTextColor = preferenceStore.getInt("sub_flow_text_color", -256)
++  val flowTextColor = preferenceStore.getInt("sub_flow_text_color", 0xFFFFD54F.toInt())
 +  val flowBottomPercent = preferenceStore.getInt("sub_flow_bottom_percent", 30)
 +  val flowVerticalPercent = preferenceStore.getInt("sub_flow_vertical_percent", 30)
 +  val flowBgColor = preferenceStore.getInt("sub_flow_bg_color", 0xFF000000.toInt())
 +  val flowBgOpacity = preferenceStore.getInt("sub_flow_bg_opacity", 0)
 +  val flowWindowColor = preferenceStore.getInt("sub_flow_window_color", 0xFF000000.toInt())
 +  val flowWindowOpacity = preferenceStore.getInt("sub_flow_window_opacity", 0)
-+  val flowEdge = preferenceStore.getInt("sub_flow_edge", 0)
++  val flowEdge = preferenceStore.getInt("sub_flow_edge", 1)
 +  val flowBold = preferenceStore.getBoolean("sub_flow_bold", true)
    val flowScrollSpeed = preferenceStore.getInt("sub_flow_scroll_speed", 60)
    val flowAutoScroll = preferenceStore.getBoolean("sub_flow_auto_scroll", true)
@@ -587,19 +586,27 @@ index ac6c2ba..33ccb06 100644
              color = MaterialTheme.colorScheme.onSurfaceVariant,
            )
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt
-index e6e2f49..22a974f 100644
+index e6e2f49..c4a6967 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt
-@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
+@@ -17,12 +17,16 @@ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
  import androidx.compose.ui.geometry.Offset
  import androidx.compose.ui.graphics.Color
  import androidx.compose.ui.graphics.Shadow
 +import androidx.compose.ui.graphics.drawscope.Stroke
 +import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextAlign
  import androidx.compose.ui.platform.LocalDensity
  import androidx.compose.ui.text.TextStyle
  import androidx.compose.ui.text.rememberTextMeasurer
-@@ -74,9 +76,8 @@ fun FlowSubtitleOverlay(
+@@ -74,9 +78,8 @@ fun FlowSubtitleOverlay(
    allowed: Boolean,
  ) {
    val preferences = koinInject<SubtitlesPreferences>()
@@ -610,10 +617,27 @@ index e6e2f49..22a974f 100644
  
    val sid by MpvPlayer.mpv.propFlow<String>("sid").collectAsState()
    val codec = tracks.find { it.id == sid?.toIntOrNull() }?.codec?.lowercase()
-@@ -109,24 +110,32 @@ fun FlowSubtitleOverlay(
+@@ -102,65 +105,65 @@ fun FlowSubtitleOverlay(
+ 
+   // sub-text follows mpv's timing, so subtitle delay and speed still apply.
+   val raw by MpvPlayer.mpv.propFlow<String>("sub-text").collectAsState()
+-  val line = if (FlowSubtitles.userVisible) raw?.replace(LINE_BREAKS, " ")?.trim().orEmpty() else ""
++  // Rolling captions overlap: show only the lines that were not already on screen.
++  var seen by remember { mutableStateOf(emptyList<String>()) }
++  var sentence by remember { mutableStateOf("") }
++  LaunchedEffect(raw) {
++    val lines = raw.orEmpty().split('\n', '\r').map { it.trim() }.filter { it.isNotEmpty() }
++    val fresh = lines.filter { it !in seen }
++    if (lines.isEmpty()) sentence = "" else if (fresh.isNotEmpty()) sentence = fresh.joinToString(" ")
++    seen = lines
++  }
++  val line = if (FlowSubtitles.userVisible) sentence else ""
+ 
+   val size by preferences.flowTextSize.collectAsState()
+   val color by preferences.flowTextColor.collectAsState()
    val bottomPercent by preferences.flowBottomPercent.collectAsState()
-   val speed by preferences.flowScrollSpeed.collectAsState()
-   val autoScroll by preferences.flowAutoScroll.collectAsState()
+-  val speed by preferences.flowScrollSpeed.collectAsState()
+-  val autoScroll by preferences.flowAutoScroll.collectAsState()
 -  val boxed by preferences.flowBackground.collectAsState()
 +  val vertical by preferences.flowVerticalPercent.collectAsState()
 +  val bgColor by preferences.flowBgColor.collectAsState()
@@ -625,8 +649,8 @@ index e6e2f49..22a974f 100644
  
    BoxWithConstraints(Modifier.fillMaxSize()) {
      val density = LocalDensity.current
-     val measurer = rememberTextMeasurer()
-     val widthPx = constraints.maxWidth - with(density) { 48.dp.toPx() }
+-    val measurer = rememberTextMeasurer()
+-    val widthPx = constraints.maxWidth - with(density) { 48.dp.toPx() }
 -    val bottom = with(density) { (constraints.maxHeight * bottomPercent / 100f).toDp() }
 +    val bottom = with(density) { (constraints.maxHeight * (if (constraints.maxWidth >= constraints.maxHeight) bottomPercent else vertical) / 100f).toDp() }
      val style =
@@ -645,20 +669,35 @@ index e6e2f49..22a974f 100644
 +      val window = if (line.isEmpty()) Color.Transparent else Color(windowColor).copy(alpha = windowOpacity / 100f)
        Crossfade(targetState = line, animationSpec = tween(120), label = "flowSubtitle") { text ->
          if (text.isEmpty()) return@Crossfade
-         // With scrolling off, shrink a long line until it fits instead of cutting it.
-@@ -137,7 +146,7 @@ fun FlowSubtitleOverlay(
-             val needed = measurer.measure(text, style, softWrap = false, maxLines = 1).size.width
-             (widthPx / needed).coerceAtMost(1f) * if (needed > widthPx) 0.97f else 1f
-           }
+-        // With scrolling off, shrink a long line until it fits instead of cutting it.
+-        val fit =
+-          if (autoScroll) {
+-            1f
+-          } else {
+-            val needed = measurer.measure(text, style, softWrap = false, maxLines = 1).size.width
+-            (widthPx / needed).coerceAtMost(1f) * if (needed > widthPx) 0.97f else 1f
+-          }
 -        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+-          val scroll =
+-            if (autoScroll) {
+-              Modifier.basicMarquee(
+-                iterations = Int.MAX_VALUE,
+-                animationMode = MarqueeAnimationMode.Immediately,
+-                initialDelayMillis = 700,
+-                repeatDelayMillis = 1000,
+-                velocity = speed.dp,
+-              )
+-            } else {
+-              Modifier
 +        Box(Modifier.fillMaxWidth().background(window), contentAlignment = Alignment.Center) {
-           val scroll =
-             if (autoScroll) {
-               Modifier.basicMarquee(
-@@ -151,16 +160,25 @@ fun FlowSubtitleOverlay(
-               Modifier
++            val textStyle = style.copy(fontSize = size.sp, textAlign = TextAlign.Center, lineHeight = (size * 1.3f).sp)
++            Box(Modifier.background(Color(bgColor).copy(alpha = bgOpacity / 100f)).padding(horizontal = 6.dp)) {
++              if (edge == 1) {
++                Text(text, maxLines = 3, style = textStyle.copy(color = Color.Black, drawStyle = Stroke(width = 6f)))
++              }
++              Text(text = text, maxLines = 3, style = textStyle)
              }
-           Box(scroll) {
+-          Box(scroll) {
 -            Text(
 -              text = text,
 -              maxLines = 1,
@@ -666,14 +705,7 @@ index e6e2f49..22a974f 100644
 -              style = style.copy(fontSize = (size * fit).sp),
 -              modifier = if (boxed) Modifier.background(Color(0x99000000)).padding(horizontal = 6.dp) else Modifier,
 -            )
-+            val textStyle = style.copy(fontSize = (size * fit).sp)
-+            Box(Modifier.background(Color(bgColor).copy(alpha = bgOpacity / 100f)).padding(horizontal = 6.dp)) {
-+              if (edge == 1) {
-+                Text(text, maxLines = 1, softWrap = false, style = textStyle.copy(color = Color.Black, drawStyle = Stroke(width = 6f)))
-+              }
-+              Text(text = text, maxLines = 1, softWrap = false, style = textStyle)
-+            }
-           }
+-          }
          }
        }
      }
@@ -688,12 +720,40 @@ index e6e2f49..22a974f 100644
 +    4 -> Shadow(Color.Black, Offset(-2f, -2f), 0.1f)
 +    else -> null
 +  }
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerActivity.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerActivity.kt
+index 4647378..ccfac86 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerActivity.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/player/PlayerActivity.kt
+@@ -2399,8 +2399,22 @@ class PlayerActivity :
+           )
+         } else {
+           // Regular file or direct network stream
+-          val filePath = parsePathFromIntent(intent)
++          var filePath = playlist.getOrNull(playlistIndex)?.resolveUri(this@PlayerActivity) ?: parsePathFromIntent(intent)
++          if (filePath != null && filePath.startsWith("fd://")) {
++            filePath = filePath.removePrefix("fd://").toIntOrNull()?.let { `is`.xyz.mpv.Utils.findRealPath(it) } ?: filePath
++          }
+           if (filePath != null) {
++            // Let saved-state restore finish first so it can't switch the subtitle off again.
++            kotlinx.coroutines.delay(600)
++            val found =
++              SubtitleOps.findLocalSubtitles(filePath, fileName, subtitlesPreferences.pickerPath.get())
++            if (found != null && found.first.isEmpty()) {
++              android.widget.Toast.makeText(
++                this@PlayerActivity,
++                "No matching subtitle (${found.second} subtitle files seen)",
++                android.widget.Toast.LENGTH_LONG,
++              ).show()
++            }
+             SubtitleOps.autoloadSubtitles(
+               videoFilePath = filePath,
+               videoFileName = fileName,
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/SubtitleStyleControls.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/SubtitleStyleControls.kt
 new file mode 100644
-index 0000000..d19160f
+index 0000000..5671343
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/player/SubtitleStyleControls.kt
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,136 @@
 +package app.aryan447.mpvium.ui.player
 +
 +import androidx.compose.foundation.background
@@ -732,7 +792,7 @@ index 0000000..d19160f
 +import app.aryan447.mpvium.preferences.preference.collectAsState
 +
 +private val TEXT_COLORS =
-+  listOf(0xFFFFFFFF, 0xFFFFFF00, 0xFFFFF59D, 0xFF80DEEA, 0xFFA5D6A7, 0xFFFFCC80, 0xFFF8BBD0).map { it.toInt() }
++  listOf(0xFFFFD54F, 0xFFFFFFFF, 0xFFFFFF00, 0xFFFFF59D, 0xFF80DEEA, 0xFFA5D6A7, 0xFFFFCC80, 0xFFF8BBD0).map { it.toInt() }
 +private val BACK_COLORS =
 +  listOf(0xFF000000, 0xFF1C2833, 0xFF233136, 0xFF4E342E, 0xFF102A43, 0xFF37474F).map { it.toInt() }
 +
@@ -747,7 +807,6 @@ index 0000000..d19160f
 +  val windowOpacity by preferences.flowWindowOpacity.collectAsState()
 +  val edge by preferences.flowEdge.collectAsState()
 +  val bold by preferences.flowBold.collectAsState()
-+  val speed by preferences.flowScrollSpeed.collectAsState()
 +  var landscape by remember { mutableStateOf(true) }
 +  val positionPref = if (landscape) preferences.flowBottomPercent else preferences.flowVerticalPercent
 +  val position by positionPref.collectAsState()
@@ -792,14 +851,12 @@ index 0000000..d19160f
 +      Text("Bold text", Modifier.weight(1f))
 +      Switch(checked = bold, onCheckedChange = { preferences.flowBold.set(it) })
 +    }
-+    Text("Scroll speed: $speed")
-+    Slider(value = speed.toFloat(), onValueChange = { preferences.flowScrollSpeed.set(it.toInt()) }, valueRange = 20f..150f)
 +    OutlinedButton(
 +      modifier = Modifier.fillMaxWidth(),
 +      onClick = {
 +        with(preferences) {
 +          listOf(flowTextSize, flowTextColor, flowBottomPercent, flowVerticalPercent, flowBgColor, flowBgOpacity,
-+            flowWindowColor, flowWindowOpacity, flowEdge, flowScrollSpeed).forEach { it.delete() }
++            flowWindowColor, flowWindowOpacity, flowEdge).forEach { it.delete() }
 +          flowBold.delete()
 +        }
 +      },
@@ -899,6 +956,44 @@ index ac53110..c8b0db8 100644
 +      SubtitleStyleControls(koinInject<SubtitlesPreferences>())
    }
  }
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/sheets/PlaybackSpeedSheet.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/sheets/PlaybackSpeedSheet.kt
+index 76ea364..f8705f0 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/sheets/PlaybackSpeedSheet.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/sheets/PlaybackSpeedSheet.kt
+@@ -263,6 +263,8 @@ fun PlaybackSpeedSheet(
+       }
+ 
+       ProvidePreferenceLocals {
++        PitchControl()
++
+         val audioPreferences = koinInject<AudioPreferences>()
+ 
+         // Audio Pitch Correction
+@@ -340,3 +342,24 @@ fun Float.toFixed(precision: Int = 1): Float {
+   return (this * factor).roundToInt() / factor
+ }
+ 
++
++/** NewPipe-style pitch in semitones; speed is left unchanged. */
++@Composable
++private fun PitchControl() {
++  var semitones by androidx.compose.runtime.remember {
++    androidx.compose.runtime.mutableStateOf(
++      kotlin.math.round(
++        12 * kotlin.math.log2(app.aryan447.mpvium.ui.player.MpvPlayer.mpvOrNull?.getPropertyDouble("pitch") ?: 1.0),
++      ).toInt(),
++    )
++  }
++  fun apply(value: Int) {
++    semitones = value.coerceIn(-12, 12)
++    app.aryan447.mpvium.ui.player.MpvPlayer.mpvOrNull?.setPropertyDouble("pitch", Math.pow(2.0, semitones / 12.0))
++  }
++  Column(Modifier.fillMaxWidth().padding(horizontal = MaterialTheme.spacing.medium)) {
++    Text("Pitch: ${if (semitones > 0) "+" else ""}$semitones semitones", style = MaterialTheme.typography.titleSmall)
++    Slider(value = semitones.toFloat(), onValueChange = { apply(kotlin.math.round(it).toInt()) }, valueRange = -12f..12f, steps = 23)
++    androidx.compose.material3.TextButton(onClick = { apply(0) }) { Text("Reset pitch") }
++  }
++}
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/AboutScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/AboutScreen.kt
 index d61f923..086eecf 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/AboutScreen.kt
@@ -1504,32 +1599,69 @@ index 41ff05b..030dd81 100644
          ThemeTransitionContent {
              MaterialTheme(
 diff --git a/app/src/main/java/app/aryan447/mpvium/utils/media/SubtitleOps.kt b/app/src/main/java/app/aryan447/mpvium/utils/media/SubtitleOps.kt
-index f875c76..edf4965 100644
+index f875c76..7d01d28 100644
 --- a/app/src/main/java/app/aryan447/mpvium/utils/media/SubtitleOps.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/utils/media/SubtitleOps.kt
-@@ -189,12 +189,20 @@ object SubtitleOps : KoinComponent {
-     val videoDirectory = videoFile.parentFile ?: return
-     val baseName = videoFileName.substringBeforeLast('.')
+@@ -19,6 +19,7 @@ import app.aryan447.mpvium.ui.player.MpvPlayer
+ object SubtitleOps : KoinComponent {
+   private const val TAG = "SubtitleOps"
+   private val networkRepository: NetworkRepository by inject()
++  private val subtitlesPreferences: app.aryan447.mpvium.preferences.SubtitlesPreferences by inject()
+ 
+   private fun shouldSkipNetworkSubtitleAutoload(videoFilePath: String, videoFileName: String): Boolean {
+     val p = videoFilePath.lowercase(Locale.getDefault())
+@@ -181,20 +182,44 @@ object SubtitleOps : KoinComponent {
+     }
+   }
+ 
+-  private suspend fun autoloadLocalSubtitles(
++  /** Matching subtitles and how many subtitle files were visible; null for non-local paths. */
++  suspend fun findLocalSubtitles(
+     videoFilePath: String,
+     videoFileName: String,
+-  ) {
++    pickerFolder: String,
++  ): Pair<List<File>, Int>? = withContext(Dispatchers.IO) {
+     val videoFile = File(videoFilePath)
+-    val videoDirectory = videoFile.parentFile ?: return
+-    val baseName = videoFileName.substringBeforeLast('.')
++    val videoDirectory = videoFile.parentFile?.takeIf { videoFilePath.startsWith("/") } ?: return@withContext null
++    // Ignore [tags], language suffixes and punctuation when comparing names.
++    fun key(name: String) =
++      name.lowercase(Locale.ROOT)
++        .replace(Regex("\\[[^\\]]*\\]"), "")
++        .replace(Regex("[._-](en|eng|english|en-us|en-gb|en-orig)$"), "")
++        .filter { it.isLetterOrDigit() }
++    val videoKeys =
++      listOf(key(videoFileName.substringBeforeLast('.')), key(videoFile.nameWithoutExtension)).filter { it.isNotEmpty() }
++    fun subsIn(folder: File): List<File> =
++      folder.listFiles()?.filter { it.isFile && isSubtitleFile(it.name) } ?: emptyList()
++    val folders =
++      listOf(videoDirectory) +
++        (videoDirectory.listFiles()?.filter {
++          it.isDirectory && it.name.lowercase(Locale.ROOT) in setOf("subs", "sub", "subtitles", "subtitle")
++        } ?: emptyList()) +
++        listOfNotNull(pickerFolder.takeIf { it.isNotBlank() }?.let { File(it) })
++    val all = folders.distinctBy { it.absolutePath }.flatMap { subsIn(it) }
++    var matches = all.filter { key(it.nameWithoutExtension) in videoKeys }
++    if (matches.isEmpty()) {
++      matches = all.filter { sub -> videoKeys.any { key(sub.nameWithoutExtension).startsWith(it) } }
++    }
++    matches to all.size
++  }
  
 -    val subtitles =
 -      videoDirectory.listFiles()?.filter { file ->
 -        file.isFile &&
 -          isSubtitleFile(file.name) &&
 -          file.nameWithoutExtension.startsWith(baseName, ignoreCase = true)
-+    // Compare letters and digits only, so dots, dashes and underscores don't block a match.
-+    fun key(name: String) = name.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
-+    val videoKeys = listOf(key(baseName), key(videoFile.nameWithoutExtension)).filter { it.isNotEmpty() }
-+    val subFolders =
-+      videoDirectory.listFiles()?.filter {
-+        it.isDirectory && it.name.lowercase(Locale.ROOT) in setOf("subs", "sub", "subtitles", "subtitle")
-       } ?: emptyList()
-+    val subtitles =
-+      (listOf(videoDirectory) + subFolders)
-+        .flatMap { it.listFiles()?.toList() ?: emptyList() }
-+        .filter { file ->
-+          file.isFile && isSubtitleFile(file.name) &&
-+            videoKeys.any { key(file.nameWithoutExtension).startsWith(it) }
-+        }
+-      } ?: emptyList()
++  private suspend fun autoloadLocalSubtitles(
++    videoFilePath: String,
++    videoFileName: String,
++  ) {
++    val pickerFolder = subtitlesPreferences.pickerPath.get()
++    val subtitles = findLocalSubtitles(videoFilePath, videoFileName, pickerFolder)?.first ?: return
  
      if (subtitles.isNotEmpty()) {
        withContext(Dispatchers.Main) {

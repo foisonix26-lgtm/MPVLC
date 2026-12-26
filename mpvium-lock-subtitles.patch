@@ -1,3 +1,15 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 9c943b8..a8bfc2e 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -234,6 +234,7 @@ dependencies {
+   debugImplementation(libs.androidx.compose.ui.test.manifest)
+   implementation(libs.bundles.compose.navigation3)
+   implementation(libs.androidx.appcompat)
++  implementation(libs.androidx.biometric)
+   implementation(libs.androidx.compose.constraintlayout)
+   implementation(libs.androidx.preference.ktx)
+   implementation(libs.androidx.constraintlayout)
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
 index ee0b17c..c852a50 100644
 --- a/app/src/main/AndroidManifest.xml
@@ -169,19 +181,14 @@ index 0000000..0ab2b93
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/security/LockActivity.kt b/app/src/main/java/app/aryan447/mpvium/security/LockActivity.kt
 new file mode 100644
-index 0000000..765803d
+index 0000000..2030280
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/security/LockActivity.kt
-@@ -0,0 +1,157 @@
-+@file:Suppress("DEPRECATION")
-+
+@@ -0,0 +1,148 @@
 +package app.aryan447.mpvium.security
 +
 +import android.content.Context
-+import android.hardware.fingerprint.FingerprintManager
 +import android.os.Bundle
-+import android.os.CancellationSignal
-+import androidx.activity.ComponentActivity
 +import androidx.activity.OnBackPressedCallback
 +import androidx.activity.compose.setContent
 +import androidx.compose.foundation.layout.Arrangement
@@ -204,17 +211,23 @@ index 0000000..765803d
 +import androidx.compose.ui.res.stringResource
 +import androidx.compose.ui.text.style.TextAlign
 +import androidx.compose.ui.unit.dp
++import androidx.biometric.BiometricManager
++import androidx.biometric.BiometricPrompt
++import androidx.core.content.ContextCompat
++import androidx.fragment.app.FragmentActivity
 +import app.aryan447.mpvium.R
 +import app.aryan447.mpvium.ui.theme.MpviumTheme
 +
 +/**
-+ * Fingerprint-only screen. BiometricPrompt cannot exclude face or iris, so this uses the
-+ * deprecated FingerprintManager. There is deliberately no PIN or password path.
++ * Biometric-only screen. Only Class 3 (strong) biometrics are allowed and there is
++ * deliberately no PIN, pattern or password path. Android offers no fingerprint-only
++ * authenticator, so a phone with Class 3 face or iris unlock would accept those too.
 + */
-+class LockActivity : ComponentActivity() {
++class LockActivity : FragmentActivity() {
 +  private var message by mutableStateOf("")
 +  private var scanning by mutableStateOf(false)
-+  private var cancellation: CancellationSignal? = null
++  private var prompt: BiometricPrompt? = null
++  private var attempt = 0
 +
 +  private val confirmOnly by lazy { intent.getBooleanExtra(EXTRA_CONFIRM, false) }
 +
@@ -253,81 +266,71 @@ index 0000000..765803d
 +    }
 +  }
 +
-+  override fun onResume() {
-+    super.onResume()
-+    if (!confirmOnly && !AppLock.locked) finish() else startScan()
++  override fun onPostResume() {
++    super.onPostResume()
++    if (!confirmOnly && !AppLock.locked) finish() else if (!scanning) startScan()
 +  }
 +
-+  override fun onPause() {
-+    cancellation?.cancel()
-+    cancellation = null
-+    scanning = false
-+    super.onPause()
++  override fun onStop() {
++    if (!isChangingConfigurations) {
++      // Ignore the late "cancelled" callback from this attempt.
++      attempt++
++      prompt?.cancelAuthentication()
++      scanning = false
++    }
++    super.onStop()
 +  }
 +
 +  private fun startScan() {
-+    cancellation?.cancel()
-+    val manager = getSystemService(FingerprintManager::class.java)
 +    val problem = unavailableReason(this)
-+    if (manager == null || problem != null) {
++    if (problem != null) {
 +      scanning = false
-+      message = getString(problem ?: R.string.app_lock_no_hardware)
++      message = getString(problem)
 +      return
 +    }
-+    val signal = CancellationSignal().also { cancellation = it }
++    val current = ++attempt
 +    scanning = true
 +    message = getString(R.string.app_lock_touch_sensor)
 +    val callback =
-+      object : FingerprintManager.AuthenticationCallback() {
-+        override fun onAuthenticationSucceeded(result: FingerprintManager.AuthenticationResult?) {
-+          if (signal.isCanceled) return
++      object : BiometricPrompt.AuthenticationCallback() {
++        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
++          if (current != attempt) return
 +          if (confirmOnly) setResult(RESULT_OK) else AppLock.unlock()
 +          finish()
 +        }
 +
-+        override fun onAuthenticationFailed() {
-+          message = getString(R.string.app_lock_not_recognised)
-+        }
-+
-+        override fun onAuthenticationHelp(helpCode: Int, helpString: CharSequence?) {
-+          message = helpString?.toString().orEmpty()
-+        }
-+
-+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-+          if (signal.isCanceled) return
++        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
++          if (current != attempt) return
 +          scanning = false
 +          message =
 +            when (errorCode) {
-+              FingerprintManager.FINGERPRINT_ERROR_LOCKOUT -> getString(R.string.app_lock_lockout)
-+              FingerprintManager.FINGERPRINT_ERROR_LOCKOUT_PERMANENT -> getString(R.string.app_lock_lockout_permanent)
-+              else -> errString?.toString().orEmpty()
++              BiometricPrompt.ERROR_LOCKOUT -> getString(R.string.app_lock_lockout)
++              BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> getString(R.string.app_lock_lockout_permanent)
++              else -> errString.toString()
 +            }
 +        }
 +      }
-+    try {
-+      manager.authenticate(null, signal, 0, callback, null)
-+    } catch (e: SecurityException) {
-+      scanning = false
-+      message = getString(R.string.app_lock_no_hardware)
-+    }
++    val info =
++      BiometricPrompt.PromptInfo.Builder()
++        .setTitle(getString(R.string.app_lock_prompt))
++        .setNegativeButtonText(getString(android.R.string.cancel))
++        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
++        .setConfirmationRequired(false)
++        .build()
++    prompt =
++      BiometricPrompt(this, ContextCompat.getMainExecutor(this), callback).also { it.authenticate(info) }
 +  }
 +
 +  companion object {
 +    const val EXTRA_CONFIRM = "confirm_only"
 +
-+    /** Null when a fingerprint can be scanned, otherwise the string that explains why not. */
-+    fun unavailableReason(context: Context): Int? {
-+      val manager = context.getSystemService(FingerprintManager::class.java)
-+      return try {
-+        when {
-+          manager == null || !manager.isHardwareDetected -> R.string.app_lock_no_hardware
-+          !manager.hasEnrolledFingerprints() -> R.string.app_lock_none_enrolled
-+          else -> null
-+        }
-+      } catch (e: SecurityException) {
-+        R.string.app_lock_no_hardware
++    /** Null when a biometric can be checked, otherwise the string that explains why not. */
++    fun unavailableReason(context: Context): Int? =
++      when (BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)) {
++        BiometricManager.BIOMETRIC_SUCCESS -> null
++        BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> R.string.app_lock_none_enrolled
++        else -> R.string.app_lock_no_hardware
 +      }
-+    }
 +  }
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt
@@ -811,7 +814,7 @@ index 0ea3219..6d68f98 100644
 +  }
 +}
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index b190e5e..fbd0fe1 100644
+index b190e5e..99f7c8a 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -1177,4 +1177,36 @@
@@ -820,7 +823,7 @@ index b190e5e..fbd0fe1 100644
    <string name="pref_playback_engine_media3_summary">Always use Android Media3 / ExoPlayer for hardware Dolby Vision and HDR</string>
 +    <string name="app_lock_section">Security</string>
 +    <string name="app_lock_title">Lock with fingerprint</string>
-+    <string name="app_lock_summary">Unlock the app with your fingerprint only. There is no PIN or password option.</string>
++    <string name="app_lock_summary">Unlock the app with your fingerprint. There is no PIN or password option. Phones with secure face unlock may accept that too.</string>
 +    <string name="app_lock_delay">Lock after leaving the app</string>
 +    <string name="app_lock_immediately">Immediately</string>
 +    <string name="app_lock_after_30s">30 seconds</string>
@@ -851,3 +854,15 @@ index b190e5e..fbd0fe1 100644
 +    <string name="flow_sub_background">Text background</string>
 +    <string name="flow_sub_background_summary">When off, a shadow is used.</string>
  </resources>
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+index c2dea59..46011bc 100644
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -45,6 +45,7 @@ androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-
+ # No stable 1.5.0 release yet (latest stable is 1.4.0); keep the prerelease pin intentionally.
+ androidx-material3-android = { group = "androidx.compose.material3", name = "material3", version = "1.6.0-alpha03" }
+ androidx-compose-material = { group = "androidx.compose.material", name = "material" }
++androidx-biometric = { group = "androidx.biometric", name = "biometric", version = "1.1.0" }
+ androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version = "1.8.0" }
+ androidx-material3-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended", version = "1.7.8" }
+ androidx-compose-constraintlayout = { group = "androidx.constraintlayout", name = "constraintlayout-compose", version = "1.1.2" }

@@ -1,3 +1,16 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index a8bfc2e..4a1cc95 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -22,7 +22,7 @@ android {
+     minSdk = 26
+     targetSdk = 36
+     versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 162
+-    versionName = "1.6.2"
++    versionName = "2.0.0"
+ 
+     vectorDrawables {
+       useSupportLibrary = true
 diff --git a/app/src/main/java/app/aryan447/mpvium/MainActivity.kt b/app/src/main/java/app/aryan447/mpvium/MainActivity.kt
 index 72bff29..b04d5d0 100644
 --- a/app/src/main/java/app/aryan447/mpvium/MainActivity.kt
@@ -19,18 +32,218 @@ index 72bff29..b04d5d0 100644
        val systemBarStyle = SystemBarStyle.auto(
          lightScrim = if (isGlass) Color.Transparent.toArgb() else Color.White.toArgb(),
          darkScrim = Color.Transparent.toArgb(),
+diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt
+index b2047d9..e439d09 100644
+--- a/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt
++++ b/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt
+@@ -19,7 +19,7 @@ class AdvancedPreferences(
+ 
+   val enableRecentlyPlayed = preferenceStore.getBoolean("enable_recently_played", true)
+ 
+-  val enableScripts = preferenceStore.getBoolean("enable_scripts", true)
++  val enableScripts = preferenceStore.getBoolean("enable_scripts", false)
+   val disabledScripts = preferenceStore.getStringSet("disabled_scripts", emptySet())
+   val customScriptButtons = preferenceStore.getString("custom_script_buttons", "[]")
+ }
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/AppearancePreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/AppearancePreferences.kt
-index 0039a44..6b9b6fc 100644
+index 0039a44..e399a68 100644
 --- a/app/src/main/java/app/aryan447/mpvium/preferences/AppearancePreferences.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/preferences/AppearancePreferences.kt
-@@ -29,6 +29,7 @@ class AppearancePreferences(
+@@ -20,7 +20,7 @@ class AppearancePreferences(
+   preferenceStore: PreferenceStore,
+ ) {
+   val darkMode = preferenceStore.getEnum("dark_mode", DarkMode.System)
+-  val appTheme = preferenceStore.getEnum("app_theme", AppTheme.Aura)
++  val appTheme = preferenceStore.getEnum("app_theme", AppTheme.MonoGlass)
+   val customThemes =
+     preferenceStore.getObject(
+       "custom_themes",
+@@ -29,8 +29,9 @@ class AppearancePreferences(
        deserializer = { decodeCustomThemes(it) },
      )
    val selectedCustomThemeId = preferenceStore.getString("selected_custom_theme_id", "")
-+  val glassEffect = preferenceStore.getBoolean("glass_effect", false)
-   val amoledMode = preferenceStore.getBoolean("amoled_mode", true)
-   val playerFullColors = preferenceStore.getBoolean("full_player_colors", false)
+-  val amoledMode = preferenceStore.getBoolean("amoled_mode", true)
+-  val playerFullColors = preferenceStore.getBoolean("full_player_colors", false)
++  val glassEffect = preferenceStore.getBoolean("glass_effect", true)
++  val amoledMode = preferenceStore.getBoolean("amoled_mode", false)
++  val playerFullColors = preferenceStore.getBoolean("full_player_colors", true)
    val playerLayout =
+     preferenceStore.getObject(
+       "player_layout",
+@@ -67,7 +68,7 @@ class AppearancePreferences(
+   @Deprecated("Use playerButtonsBackground instead")
+   val hidePlayerButtonsBackground = preferenceStore.getBoolean("hide_player_buttons_background", false)
+   val showUnplayedOldVideoLabel = preferenceStore.getBoolean("show_unplayed_old_video_label", true)
+-  val unplayedOldVideoDays = preferenceStore.getInt("unplayed_old_video_days", 7)
++  val unplayedOldVideoDays = preferenceStore.getInt("unplayed_old_video_days", 4)
+   val showNetworkThumbnails = preferenceStore.getBoolean("show_network_thumbnails", false)
+   val showDetailPoster = preferenceStore.getBoolean("show_detail_poster", true)
+   val showPosterRatings = preferenceStore.getBoolean("show_poster_ratings", false)
+@@ -102,7 +103,7 @@ class AppearancePreferences(
+   val showMoviesSection = preferenceStore.getBoolean("show_movies_section", false)
+   val showFoldersSection = preferenceStore.getBoolean("show_folders_section", true)
+   val seekbarStyle = preferenceStore.getEnum("seekbar_style", SeekbarStyle.Wavy)
+-  val modernSeekbarStyle = preferenceStore.getEnum("modern_seekbar_style", SeekbarStyle.Standard)
++  val modernSeekbarStyle = preferenceStore.getEnum("modern_seekbar_style", SeekbarStyle.Glow)
+   val chaptersInSeekbar = preferenceStore.getBoolean("chapters_in_seekbar", false)
+   val volumeSliderStyle = preferenceStore.getEnum("volume_slider_style", SeekbarStyle.Standard)
+   val brightnessSliderStyle = preferenceStore.getEnum("brightness_slider_style", SeekbarStyle.Standard)
+@@ -142,13 +143,13 @@ class AppearancePreferences(
+   val modernActionControls =
+     preferenceStore.getString(
+       "modern_action_controls",
+-      "SUBTITLES,AUDIO_TRACK,EXPLAIN,MORE_OPTIONS",
++      "SUBTITLES,PLAYBACK_SPEED,CUSTOM_SKIP,MORE_OPTIONS",
+     )
+ 
+   val modernTopLeftControls =
+     preferenceStore.getString(
+       "modern_top_left_controls",
+-      "BACK_ARROW,PICTURE_IN_PICTURE",
++      "BACK_ARROW,PICTURE_IN_PICTURE,STREAM_QUALITY",
+     )
+ 
+   fun selectTheme(theme: AppTheme) {
+diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/AudioPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/AudioPreferences.kt
+index 0985fb1..0725720 100644
+--- a/app/src/main/java/app/aryan447/mpvium/preferences/AudioPreferences.kt
++++ b/app/src/main/java/app/aryan447/mpvium/preferences/AudioPreferences.kt
+@@ -17,7 +17,7 @@ class AudioPreferences(
+   val volumeMinLimit = preferenceStore.getInt("audio_volume_min_limit", 0)
+   val volumeMaxLimit = preferenceStore.getInt("audio_volume_max_limit", 100)
+   val automaticBackgroundPlayback = preferenceStore.getBoolean("automatic_background_playback", false)
+-  val volumeNormalization = preferenceStore.getBoolean("audio_volume_normalization", false)
++  val volumeNormalization = preferenceStore.getBoolean("audio_volume_normalization", true)
+   val nightDialogueBoost = preferenceStore.getBoolean("audio_night_dialogue_boost", false)
+ }
+ 
+diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/BrowserPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/BrowserPreferences.kt
+index cdbc39d..5816ac0 100644
+--- a/app/src/main/java/app/aryan447/mpvium/preferences/BrowserPreferences.kt
++++ b/app/src/main/java/app/aryan447/mpvium/preferences/BrowserPreferences.kt
+@@ -11,11 +11,11 @@ class BrowserPreferences(
+   context: android.content.Context,
+ ) {
+   // Folder sorting preferences
+-  val folderSortType = preferenceStore.getEnum("folder_sort_type", FolderSortType.Title)
++  val folderSortType = preferenceStore.getEnum("folder_sort_type", FolderSortType.Date)
+   val folderSortOrder = preferenceStore.getEnum("folder_sort_order", SortOrder.Ascending)
+ 
+   // Video sorting preferences
+-  val videoSortType = preferenceStore.getEnum("video_sort_type", VideoSortType.Title)
++  val videoSortType = preferenceStore.getEnum("video_sort_type", VideoSortType.Date)
+   val videoSortOrder = preferenceStore.getEnum("video_sort_order", SortOrder.Ascending)
+ 
+   val folderViewMode = preferenceStore.getEnum("folder_view_mode", FolderViewMode.AlbumView)
+@@ -48,12 +48,12 @@ class BrowserPreferences(
+   val showTotalVideosChip = preferenceStore.getBoolean("show_total_videos_chip", true)
+   // Metadata-dependent chips (disabled by default for better performance)
+   val showTotalDurationChip = preferenceStore.getBoolean("show_total_duration_chip", false)
+-  val showTotalSizeChip = preferenceStore.getBoolean("show_total_size_chip", true)
+-  val showDateChip = preferenceStore.getBoolean("show_date_chip", false)
++  val showTotalSizeChip = preferenceStore.getBoolean("show_total_size_chip", false)
++  val showDateChip = preferenceStore.getBoolean("show_date_chip", true)
+   val showFolderPath = preferenceStore.getBoolean("show_folder_path", true)
+ 
+   // Auto-scroll to last played media preference (like MX Player)
+-  val autoScrollToLastPlayed = preferenceStore.getBoolean("auto_scroll_to_last_played", false)
++  val autoScrollToLastPlayed = preferenceStore.getBoolean("auto_scroll_to_last_played", true)
+ 
+   // Watched threshold preference (percentage 1-100)
+   val watchedThreshold = preferenceStore.getInt("watched_threshold", 95)
+diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/DecoderPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/DecoderPreferences.kt
+index 30b431d..b818ad9 100644
+--- a/app/src/main/java/app/aryan447/mpvium/preferences/DecoderPreferences.kt
++++ b/app/src/main/java/app/aryan447/mpvium/preferences/DecoderPreferences.kt
+@@ -9,9 +9,9 @@ import app.aryan447.mpvium.ui.player.PlaybackEngine
+ class DecoderPreferences(
+   preferenceStore: PreferenceStore,
+ ) {
+-  val profile = preferenceStore.getString("mpv_profile", "fast")
++  val profile = preferenceStore.getString("mpv_profile", "default")
+   val playbackEngine = preferenceStore.getEnum("playback_engine", PlaybackEngine.Auto)
+-  val defaultDecoder = preferenceStore.getEnum("default_decoder", Decoder.HWPlus)
++  val defaultDecoder = preferenceStore.getEnum("default_decoder", Decoder.HW)
+ 
+   /**
+    * Returns the effective default decoder for the current device.
+diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/PlayerPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/PlayerPreferences.kt
+index 8dbd7df..5bfa6f7 100644
+--- a/app/src/main/java/app/aryan447/mpvium/preferences/PlayerPreferences.kt
++++ b/app/src/main/java/app/aryan447/mpvium/preferences/PlayerPreferences.kt
+@@ -57,14 +57,14 @@ class PlayerPreferences(
+ 
+   val closeAfterReachingEndOfVideo = preferenceStore.getBoolean("close_after_eof", true)
+ 
+-  val rememberBrightness = preferenceStore.getBoolean("remember_brightness")
++  val rememberBrightness = preferenceStore.getBoolean("remember_brightness", true)
+   val defaultBrightness = preferenceStore.getFloat("default_brightness", -1f)
+ 
+   val allowGesturesInPanels = preferenceStore.getBoolean("allow_gestures_in_panels")
+   val showSystemStatusBar = preferenceStore.getBoolean("show_system_status_bar")
+   val showSystemNavigationBar = preferenceStore.getBoolean("show_system_navigation_bar")
+   val reduceMotion = preferenceStore.getBoolean("reduce_motion", true)
+-  val darkRoomComfort = preferenceStore.getBoolean("dark_room_comfort", false)
++  val darkRoomComfort = preferenceStore.getBoolean("dark_room_comfort", true)
+   val playerTimeToDisappear = preferenceStore.getInt("player_time_to_disappear", ControlsHideDelay.DEFAULT)
+ 
+   val defaultVideoZoom = preferenceStore.getFloat("default_video_zoom", 0f)
+@@ -94,7 +94,7 @@ class PlayerPreferences(
+   val showEpisodeHeader = preferenceStore.getBoolean("show_episode_header", true)
+ 
+   // Clean title style, shown when the master toggle is on. Two lines is the default.
+-  val titleMode = preferenceStore.getEnum("player_title_mode", PlayerTitleMode.TwoLine)
++  val titleMode = preferenceStore.getEnum("player_title_mode", PlayerTitleMode.SingleLine)
+ 
+   // Replace show/movie title text in player controls with its official title logo when available.
+   val showPlayerTitleLogo = preferenceStore.getBoolean("show_player_title_logo", true)
+diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
+index 10b8eef..b5bca47 100644
+--- a/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
++++ b/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
+@@ -20,11 +20,11 @@ class SubtitlesPreferences(
+ 
+   val fontsFolder = preferenceStore.getString("sub_fonts_folder")
+   val font = preferenceStore.getString("sub_font", "")
+-  val fontSize = preferenceStore.getInt("sub_font_size", 55)
++  val fontSize = preferenceStore.getInt("sub_font_size", 35)
+   val subScale = preferenceStore.getFloat("sub_scale", 1f)
+   val borderSize = preferenceStore.getInt("sub_border_size", 3)
+-  val bold = preferenceStore.getBoolean("sub_bold", false)
+-  val italic = preferenceStore.getBoolean("sub_italic", false)
++  val bold = preferenceStore.getBoolean("sub_bold", true)
++  val italic = preferenceStore.getBoolean("sub_italic", true)
+ 
+   val textColor = preferenceStore.getInt("sub_color_text", Color.White.toArgb())
+ 
+@@ -36,16 +36,23 @@ class SubtitlesPreferences(
+ 
+   val justification = preferenceStore.getEnum("sub_justify", SubtitleJustification.Auto)
+   val subPos = preferenceStore.getInt("sub_pos", 100)
+-  val persistSubPos = preferenceStore.getBoolean("sub_persist_pos", false)
++  val persistSubPos = preferenceStore.getBoolean("sub_persist_pos", true)
+   val autoPositionAboveSeekbar = preferenceStore.getBoolean("sub_auto_position_above_seekbar", true)
+   val muteAwareCaptions = preferenceStore.getBoolean("sub_mute_aware_captions", false)
+   val subtitleScope = preferenceStore.getEnum("sub_scope", SubtitleScope.PER_TITLE)
+ 
+   // Single-line scrolling mode. Separate from the original style settings above.
+   val flowMode = preferenceStore.getBoolean("sub_flow_mode", false)
+-  val flowTextSize = preferenceStore.getInt("sub_flow_text_size", 18)
+-  val flowTextColor = preferenceStore.getInt("sub_flow_text_color", 0xFFFFD700.toInt())
+-  val flowBottomPercent = preferenceStore.getInt("sub_flow_bottom_percent", 8)
++  val flowTextSize = preferenceStore.getInt("sub_flow_text_size", 13)
++  val flowTextColor = preferenceStore.getInt("sub_flow_text_color", -256)
++  val flowBottomPercent = preferenceStore.getInt("sub_flow_bottom_percent", 30)
++  val flowVerticalPercent = preferenceStore.getInt("sub_flow_vertical_percent", 30)
++  val flowBgColor = preferenceStore.getInt("sub_flow_bg_color", 0xFF000000.toInt())
++  val flowBgOpacity = preferenceStore.getInt("sub_flow_bg_opacity", 0)
++  val flowWindowColor = preferenceStore.getInt("sub_flow_window_color", 0xFF000000.toInt())
++  val flowWindowOpacity = preferenceStore.getInt("sub_flow_window_opacity", 0)
++  val flowEdge = preferenceStore.getInt("sub_flow_edge", 0)
++  val flowBold = preferenceStore.getBoolean("sub_flow_bold", true)
+   val flowScrollSpeed = preferenceStore.getInt("sub_flow_scroll_speed", 60)
+   val flowAutoScroll = preferenceStore.getBoolean("sub_flow_auto_scroll", true)
+   val flowBackground = preferenceStore.getBoolean("sub_flow_background", false)
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/audio/components/AlbumPlaceholder.kt b/app/src/main/java/app/aryan447/mpvium/ui/audio/components/AlbumPlaceholder.kt
 index 467d404..87406cb 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/audio/components/AlbumPlaceholder.kt
@@ -326,6 +539,300 @@ index 84a9b8d..26fa920 100644
 +    fun visibleTabs(): List<MainTab> = listOf(FOLDERS, AUDIO, PLAYLISTS, LIBRARY)
    }
  }
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt b/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt
+index ac6c2ba..33ccb06 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt
+@@ -159,12 +159,12 @@ fun PermissionDeniedState(
+             Text(
+               text = if (useScopedOrRuntimePermission) {
+                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+-                  "mpvium requires \"Photos and videos\" permission to access and play your video files stored on your device."
++                  "VYBE requires \"Photos and videos\" permission to access and play your video files stored on your device."
+                 } else {
+-                  "mpvium requires \"Storage\" permission to access and play your media files stored on your device."
++                  "VYBE requires \"Storage\" permission to access and play your media files stored on your device."
+                 }
+               } else {
+-                "mpvium requires \"All file access\" permission to discover media and subtitles on your device due to a change in security policy in Android 11 and later versions."
++                "VYBE requires \"All file access\" permission to discover media and subtitles on your device due to a change in security policy in Android 11 and later versions."
+               },
+               style = MaterialTheme.typography.bodyLarge,
+               color = MaterialTheme.colorScheme.onSurface,
+@@ -273,7 +273,7 @@ fun PermissionDeniedState(
+           if (isPlayStoreBuild) {
+             // Play Store build explanation
+             Text(
+-              text = "mpvium needs access to your video files to provide its core functionality as a media player.",
++              text = "VYBE needs access to your video files to provide its core functionality as a media player.",
+               style = MaterialTheme.typography.bodyMedium,
+               color = MaterialTheme.colorScheme.onSurfaceVariant,
+             )
+@@ -303,7 +303,7 @@ fun PermissionDeniedState(
+           } else {
+             // Standard build explanation
+             Text(
+-              text = "mpvium has always required storage access permission as it's essential for the app to find all media and subtitle files on your device, including the ones that are not supported by the system.",
++              text = "VYBE has always required storage access permission as it's essential for the app to find all media and subtitle files on your device, including the ones that are not supported by the system.",
+               style = MaterialTheme.typography.bodyMedium,
+               color = MaterialTheme.colorScheme.onSurfaceVariant,
+             )
+@@ -322,7 +322,7 @@ fun PermissionDeniedState(
+           }
+ 
+           Text(
+-            text = "mpvium is an open source project. You can review the source code and verify how permissions are used by visiting our GitHub repository at:",
++            text = "VYBE is an open source project. You can review the source code and verify how permissions are used by visiting our GitHub repository at:",
+             style = MaterialTheme.typography.bodyMedium,
+             color = MaterialTheme.colorScheme.onSurfaceVariant,
+           )
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt
+index e6e2f49..22a974f 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/player/FlowSubtitleOverlay.kt
+@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.geometry.Offset
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.Shadow
++import androidx.compose.ui.graphics.drawscope.Stroke
++import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.text.TextStyle
+ import androidx.compose.ui.text.rememberTextMeasurer
+@@ -74,9 +76,8 @@ fun FlowSubtitleOverlay(
+   allowed: Boolean,
+ ) {
+   val preferences = koinInject<SubtitlesPreferences>()
+-  val enabled by preferences.flowMode.collectAsState()
+   val tracks by viewModel.subtitleTracks.collectAsState()
+-  if (!enabled || !allowed || tracks.isEmpty() || !MpvPlayer.isReady) return
++  if (!allowed || tracks.isEmpty() || !MpvPlayer.isReady) return
+ 
+   val sid by MpvPlayer.mpv.propFlow<String>("sid").collectAsState()
+   val codec = tracks.find { it.id == sid?.toIntOrNull() }?.codec?.lowercase()
+@@ -109,24 +110,32 @@ fun FlowSubtitleOverlay(
+   val bottomPercent by preferences.flowBottomPercent.collectAsState()
+   val speed by preferences.flowScrollSpeed.collectAsState()
+   val autoScroll by preferences.flowAutoScroll.collectAsState()
+-  val boxed by preferences.flowBackground.collectAsState()
++  val vertical by preferences.flowVerticalPercent.collectAsState()
++  val bgColor by preferences.flowBgColor.collectAsState()
++  val bgOpacity by preferences.flowBgOpacity.collectAsState()
++  val windowColor by preferences.flowWindowColor.collectAsState()
++  val windowOpacity by preferences.flowWindowOpacity.collectAsState()
++  val edge by preferences.flowEdge.collectAsState()
++  val bold by preferences.flowBold.collectAsState()
+ 
+   BoxWithConstraints(Modifier.fillMaxSize()) {
+     val density = LocalDensity.current
+     val measurer = rememberTextMeasurer()
+     val widthPx = constraints.maxWidth - with(density) { 48.dp.toPx() }
+-    val bottom = with(density) { (constraints.maxHeight * bottomPercent / 100f).toDp() }
++    val bottom = with(density) { (constraints.maxHeight * (if (constraints.maxWidth >= constraints.maxHeight) bottomPercent else vertical) / 100f).toDp() }
+     val style =
+       TextStyle(
+         color = Color(color),
+         fontSize = size.sp,
+-        shadow = if (boxed) null else Shadow(Color.Black, Offset(3f, 3f), 6f),
++        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
++        shadow = flowEdgeShadow(edge),
+       )
+ 
+     Box(
+       Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = bottom),
+       contentAlignment = Alignment.Center,
+     ) {
++      val window = if (line.isEmpty()) Color.Transparent else Color(windowColor).copy(alpha = windowOpacity / 100f)
+       Crossfade(targetState = line, animationSpec = tween(120), label = "flowSubtitle") { text ->
+         if (text.isEmpty()) return@Crossfade
+         // With scrolling off, shrink a long line until it fits instead of cutting it.
+@@ -137,7 +146,7 @@ fun FlowSubtitleOverlay(
+             val needed = measurer.measure(text, style, softWrap = false, maxLines = 1).size.width
+             (widthPx / needed).coerceAtMost(1f) * if (needed > widthPx) 0.97f else 1f
+           }
+-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
++        Box(Modifier.fillMaxWidth().background(window), contentAlignment = Alignment.Center) {
+           val scroll =
+             if (autoScroll) {
+               Modifier.basicMarquee(
+@@ -151,16 +160,25 @@ fun FlowSubtitleOverlay(
+               Modifier
+             }
+           Box(scroll) {
+-            Text(
+-              text = text,
+-              maxLines = 1,
+-              softWrap = false,
+-              style = style.copy(fontSize = (size * fit).sp),
+-              modifier = if (boxed) Modifier.background(Color(0x99000000)).padding(horizontal = 6.dp) else Modifier,
+-            )
++            val textStyle = style.copy(fontSize = (size * fit).sp)
++            Box(Modifier.background(Color(bgColor).copy(alpha = bgOpacity / 100f)).padding(horizontal = 6.dp)) {
++              if (edge == 1) {
++                Text(text, maxLines = 1, softWrap = false, style = textStyle.copy(color = Color.Black, drawStyle = Stroke(width = 6f)))
++              }
++              Text(text = text, maxLines = 1, softWrap = false, style = textStyle)
++            }
+           }
+         }
+       }
+     }
+   }
+ }
++
++/** 0 none, 1 outline (drawn as a stroke), 2 drop shadow, 3 raised, 4 depressed. */
++internal fun flowEdgeShadow(edge: Int): Shadow? =
++  when (edge) {
++    2 -> Shadow(Color.Black, Offset(3f, 3f), 6f)
++    3 -> Shadow(Color.Black, Offset(2f, 2f), 0.1f)
++    4 -> Shadow(Color.Black, Offset(-2f, -2f), 0.1f)
++    else -> null
++  }
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/SubtitleStyleControls.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/SubtitleStyleControls.kt
+new file mode 100644
+index 0000000..d19160f
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/ui/player/SubtitleStyleControls.kt
+@@ -0,0 +1,139 @@
++package app.aryan447.mpvium.ui.player
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.horizontalScroll
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.material3.FilterChip
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.Slider
++import androidx.compose.material3.Switch
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import app.aryan447.mpvium.preferences.SubtitlesPreferences
++import app.aryan447.mpvium.preferences.preference.Preference
++import app.aryan447.mpvium.preferences.preference.collectAsState
++
++private val TEXT_COLORS =
++  listOf(0xFFFFFFFF, 0xFFFFFF00, 0xFFFFF59D, 0xFF80DEEA, 0xFFA5D6A7, 0xFFFFCC80, 0xFFF8BBD0).map { it.toInt() }
++private val BACK_COLORS =
++  listOf(0xFF000000, 0xFF1C2833, 0xFF233136, 0xFF4E342E, 0xFF102A43, 0xFF37474F).map { it.toInt() }
++
++/** Subtitle style controls, shared by the player panel and the settings screen. */
++@Composable
++fun SubtitleStyleControls(preferences: SubtitlesPreferences) {
++  val size by preferences.flowTextSize.collectAsState()
++  val color by preferences.flowTextColor.collectAsState()
++  val bgColor by preferences.flowBgColor.collectAsState()
++  val bgOpacity by preferences.flowBgOpacity.collectAsState()
++  val windowColor by preferences.flowWindowColor.collectAsState()
++  val windowOpacity by preferences.flowWindowOpacity.collectAsState()
++  val edge by preferences.flowEdge.collectAsState()
++  val bold by preferences.flowBold.collectAsState()
++  val speed by preferences.flowScrollSpeed.collectAsState()
++  var landscape by remember { mutableStateOf(true) }
++  val positionPref = if (landscape) preferences.flowBottomPercent else preferences.flowVerticalPercent
++  val position by positionPref.collectAsState()
++
++  Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++    Text("Subtitle line (SRT, VTT…)", style = MaterialTheme.typography.titleSmall)
++    Box(
++      Modifier.fillMaxWidth().background(Color(windowColor).copy(alpha = windowOpacity / 100f)).padding(12.dp),
++      contentAlignment = Alignment.Center,
++    ) {
++      Text(
++        "Preview Subtitle Text",
++        modifier = Modifier.background(Color(bgColor).copy(alpha = bgOpacity / 100f)),
++        style =
++          TextStyle(
++            color = Color(color),
++            fontSize = size.sp,
++            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
++            shadow = flowEdgeShadow(edge),
++          ),
++      )
++    }
++    IntSlider("Font size", preferences.flowTextSize, 10..40)
++    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++      FilterChip(selected = landscape, onClick = { landscape = true }, label = { Text("Landscape") })
++      FilterChip(selected = !landscape, onClick = { landscape = false }, label = { Text("Vertical") })
++    }
++    Text("Position: $position")
++    Slider(value = position.toFloat(), onValueChange = { positionPref.set(it.toInt()) }, valueRange = 0f..70f)
++    Swatches("Text color", TEXT_COLORS, color) { preferences.flowTextColor.set(it) }
++    Swatches("Background color", BACK_COLORS, bgColor) { preferences.flowBgColor.set(it) }
++    IntSlider("Background opacity %", preferences.flowBgOpacity, 0..100)
++    Swatches("Window color", BACK_COLORS, windowColor) { preferences.flowWindowColor.set(it) }
++    IntSlider("Window opacity %", preferences.flowWindowOpacity, 0..100)
++    Text("Edge style")
++    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++      listOf("None", "Outline", "Drop shadow", "Raised", "Depressed").forEachIndexed { index, name ->
++        FilterChip(selected = edge == index, onClick = { preferences.flowEdge.set(index) }, label = { Text(name) })
++      }
++    }
++    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++      Text("Bold text", Modifier.weight(1f))
++      Switch(checked = bold, onCheckedChange = { preferences.flowBold.set(it) })
++    }
++    Text("Scroll speed: $speed")
++    Slider(value = speed.toFloat(), onValueChange = { preferences.flowScrollSpeed.set(it.toInt()) }, valueRange = 20f..150f)
++    OutlinedButton(
++      modifier = Modifier.fillMaxWidth(),
++      onClick = {
++        with(preferences) {
++          listOf(flowTextSize, flowTextColor, flowBottomPercent, flowVerticalPercent, flowBgColor, flowBgOpacity,
++            flowWindowColor, flowWindowOpacity, flowEdge, flowScrollSpeed).forEach { it.delete() }
++          flowBold.delete()
++        }
++      },
++    ) { Text("Reset to default") }
++  }
++}
++
++@Composable
++private fun IntSlider(label: String, preference: Preference<Int>, range: IntRange) {
++  val value by preference.collectAsState()
++  Text("$label: $value")
++  Slider(
++    value = value.toFloat(),
++    onValueChange = { preference.set(it.toInt()) },
++    valueRange = range.first.toFloat()..range.last.toFloat(),
++  )
++}
++
++@Composable
++private fun Swatches(label: String, colors: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
++  Text(label)
++  Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++    colors.forEach { value ->
++      Box(
++        Modifier
++          .size(36.dp)
++          .background(Color(value), CircleShape)
++          .border(if (value == selected) 3.dp else 1.dp, MaterialTheme.colorScheme.primary, CircleShape)
++          .clickable { onSelect(value) },
++      )
++    }
++  }
++}
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/Seekbar.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/Seekbar.kt
 index 9137fc7..55bd51e 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/Seekbar.kt
@@ -355,6 +862,168 @@ index 9137fc7..55bd51e 100644
          amoledMode && isDark -> 0.24f
          isDark -> 0.16f
          else -> 0.12f
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/panels/SubtitleSettingsPanel.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/panels/SubtitleSettingsPanel.kt
+index ac53110..c8b0db8 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/panels/SubtitleSettingsPanel.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/panels/SubtitleSettingsPanel.kt
+@@ -1,5 +1,8 @@
+ package app.aryan447.mpvium.ui.player.controls.components.panels
+ 
++import app.aryan447.mpvium.preferences.SubtitlesPreferences
++import app.aryan447.mpvium.ui.player.SubtitleStyleControls
++import org.koin.compose.koinInject
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+@@ -46,7 +49,7 @@ fun SubtitleSettingsPanel(
+           .padding(top = MaterialTheme.spacing.small),
+       ) {
+         Text(
+-          stringResource(R.string.player_sheets_subtitles_settings_title),
++          "Subtitles mode",
+           style = MaterialTheme.typography.titleLarge,
+         )
+         Spacer(Modifier.weight(1f))
+@@ -56,13 +59,6 @@ fun SubtitleSettingsPanel(
+       }
+     }
+   ) {
+-      Column(
+-        Modifier.padding(MaterialTheme.spacing.medium),
+-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
+-      ) {
+-        SubtitleSettingsTypographyCard()
+-        SubtitleSettingsColorsCard()
+-        SubtitlesMiscellaneousCard()
+-      }
++      SubtitleStyleControls(koinInject<SubtitlesPreferences>())
+   }
+ }
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/AboutScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/AboutScreen.kt
+index d61f923..086eecf 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/AboutScreen.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/AboutScreen.kt
+@@ -243,7 +243,7 @@ object AboutScreen : Screen {
+ 
+                   Column(modifier = Modifier.weight(1f)) {
+                     Text(
+-                      text = "mpvium",
++                      text = "VYBE",
+                       style = MaterialTheme.typography.headlineMedium,
+                       fontWeight = FontWeight.Bold,
+                       color = cs.onPrimaryContainer,
+@@ -625,7 +625,7 @@ object LibrariesScreen : Screen {
+             PreferenceIconBox(icon = Icons.Outlined.Description)
+             Spacer(modifier = Modifier.width(16.dp))
+             Text(
+-              text = "mpvium as a whole is distributed under the GNU General Public License v3 or later. See LICENSE in the source repository. Individual components below keep their own licenses.",
++              text = "VYBE as a whole is distributed under the GNU General Public License v3 or later. See LICENSE in the source repository. Individual components below keep their own licenses.",
+               style = MaterialTheme.typography.bodyMedium,
+               color = MaterialTheme.colorScheme.onSurfaceVariant,
+               modifier = Modifier.weight(1f),
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/AdvancedPreferencesScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/AdvancedPreferencesScreen.kt
+index 7d756fc..b854188 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/AdvancedPreferencesScreen.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/AdvancedPreferencesScreen.kt
+@@ -517,98 +517,6 @@ object AdvancedPreferencesScreen : Screen {
+             }
+           }
+ 
+-          // Scripts Section
+-          item {
+-            PreferenceSectionHeader(title = "Scripts (Lua / JS)", count = 3)
+-          }
+-
+-          item {
+-            val enableScripts by preferences.enableScripts.collectAsState()
+-            val disabledScripts by preferences.disabledScripts.collectAsState()
+-            val rawCustomButtons by preferences.customScriptButtons.collectAsState()
+-            var internalScriptCount by remember { mutableStateOf<Int?>(null) }
+-            LaunchedEffect(mpvConfStorageLocation, disabledScripts) {
+-              withContext(Dispatchers.IO) {
+-                val dir = File(context.filesDir, "scripts")
+-                val count =
+-                  if (dir.exists()) {
+-                    dir.listFiles()?.count { it.isFile && isScriptFile(it.name) } ?: 0
+-                  } else {
+-                    0
+-                  }
+-                withContext(Dispatchers.Main) { internalScriptCount = count }
+-              }
+-            }
+-            val enabledCount =
+-              if (!enableScripts) {
+-                0
+-              } else {
+-                val total = internalScriptCount ?: 0
+-                (total - disabledScripts.size).coerceAtLeast(0)
+-              }
+-            val customButtonCount =
+-              remember(rawCustomButtons) {
+-                CustomScriptButton.decode(rawCustomButtons).size
+-              }
+-            PreferenceCard {
+-              HapticSwitchPreference(
+-                value = enableScripts,
+-                onValueChange = preferences.enableScripts::set,
+-                title = { Text("Enable scripts") },
+-                summary = {
+-                  Text(
+-                    "Load scripts from your MPV configuration directory",
+-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                  )
+-                },
+-                icon = {
+-                  PreferenceRowIcon(icon = Icons.Outlined.Code)
+-                },
+-              )
+-
+-              PreferenceDivider()
+-
+-              Preference(
+-                title = { Text("Manage scripts") },
+-                summary = {
+-                  Text(
+-                    when {
+-                      !enableScripts -> "Scripts disabled"
+-                      enabledCount == 1 -> "1 script enabled"
+-                      else -> "$enabledCount scripts enabled"
+-                    },
+-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                  )
+-                },
+-                icon = {
+-                  PreferenceRowIcon(icon = Icons.Outlined.Folder)
+-                },
+-                onClick = { backStack.add(ManageScriptsScreen) },
+-              )
+-
+-              PreferenceDivider()
+-
+-              Preference(
+-                title = { Text("Custom buttons") },
+-                summary = {
+-                  Text(
+-                    if (customButtonCount == 0) {
+-                      "Create and manage script-powered player buttons"
+-                    } else if (customButtonCount == 1) {
+-                      "1 custom button"
+-                    } else {
+-                      "$customButtonCount custom buttons"
+-                    },
+-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                  )
+-                },
+-                icon = {
+-                  PreferenceRowIcon(icon = Icons.Outlined.Edit)
+-                },
+-                onClick = { backStack.add(CustomButtonsScreen) },
+-              )
+-            }
+-          }
+           // History Section
+           item {
+             PreferenceSectionHeader(title = "History", count = 2)
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/AppearancePreferencesScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/AppearancePreferencesScreen.kt
 index 52caa2a..041978c 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/AppearancePreferencesScreen.kt
@@ -547,6 +1216,32 @@ index 52caa2a..041978c 100644
                      item {
                          PreferenceSectionHeader(
                              title = stringResource(id = R.string.pref_appearance_category_file_browser),
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/CustomButtonsScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/CustomButtonsScreen.kt
+index 1893372..6c49119 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/CustomButtonsScreen.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/CustomButtonsScreen.kt
+@@ -482,7 +482,7 @@ object CustomButtonsScreen : Screen {
+                   title = { Text(stringResource(R.string.pref_custom_buttons_import)) },
+                   summary = {
+                     Text(
+-                      "Import buttons from other mpv forks or mpvium XML file",
++                      "Import buttons from other mpv forks or VYBE XML file",
+                       color = MaterialTheme.colorScheme.onSurfaceVariant,
+                     )
+                   },
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/MyCanvasScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/MyCanvasScreen.kt
+index 5c232f7..2024745 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/MyCanvasScreen.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/MyCanvasScreen.kt
+@@ -665,7 +665,7 @@ private fun HomepageLivePreview(colorScheme: ColorScheme) {
+       ) {
+         Column {
+           Text(
+-            text = "mpvium",
++            text = "VYBE",
+             color = colorScheme.primary,
+             fontSize = 16.sp,
+             fontWeight = FontWeight.Bold,
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/SearchablePreference.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/SearchablePreference.kt
 index 98fd9f9..3e2b050 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/SearchablePreference.kt
@@ -574,6 +1269,132 @@ index 98fd9f9..3e2b050 100644
              add(SearchablePreference(
                  key = "appearance.unlimited_name_lines",
                  titleRes = R.string.pref_appearance_unlimited_name_lines_title,
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/SubtitlesPreferencesScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/SubtitlesPreferencesScreen.kt
+index 6d68f98..5a2b4ad 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/SubtitlesPreferencesScreen.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/SubtitlesPreferencesScreen.kt
+@@ -199,7 +199,7 @@ object SubtitlesPreferencesScreen : Screen {
+               .padding(padding),
+         ) {
+           item {
+-            PreferenceSectionHeader(title = stringResource(R.string.flow_sub_section))
++            PreferenceSectionHeader(title = "Subtitles mode")
+           }
+           item {
+             FlowSubtitleSettingsCard(preferences)
+@@ -1132,82 +1132,5 @@ private fun explainLanguageDisplayName(code: String): String {
+ 
+ @Composable
+ private fun FlowSubtitleSettingsCard(preferences: SubtitlesPreferences) {
+-  val flowMode by preferences.flowMode.collectAsState()
+-  val textSize by preferences.flowTextSize.collectAsState()
+-  val textColor by preferences.flowTextColor.collectAsState()
+-  val bottom by preferences.flowBottomPercent.collectAsState()
+-  val speed by preferences.flowScrollSpeed.collectAsState()
+-  val autoScroll by preferences.flowAutoScroll.collectAsState()
+-  val background by preferences.flowBackground.collectAsState()
+-  val colors =
+-    mapOf(
+-      0xFFFFD700.toInt() to stringResource(R.string.flow_sub_gold),
+-      0xFFFFFF00.toInt() to stringResource(R.string.flow_sub_yellow),
+-      0xFFFFFFFF.toInt() to stringResource(R.string.flow_sub_white),
+-      0xFF00FFFF.toInt() to stringResource(R.string.flow_sub_cyan),
+-    )
+-  val original = stringResource(R.string.flow_sub_original)
+-  val single = stringResource(R.string.flow_sub_single)
+-
+-  PreferenceCard {
+-    ExpressiveListPreference(
+-      value = flowMode,
+-      onValueChange = { preferences.flowMode.set(it) },
+-      values = listOf(false, true),
+-      valueToText = { androidx.compose.ui.text.AnnotatedString(if (it) single else original) },
+-      title = { Text(stringResource(R.string.flow_sub_mode)) },
+-      summary = { Text(if (flowMode) single else original) },
+-    )
+-    if (flowMode) {
+-      PreferenceDivider()
+-      me.zhanghai.compose.preference.SliderPreference(
+-        value = textSize.toFloat(),
+-        onValueChange = { preferences.flowTextSize.set(it.toInt()) },
+-        sliderValue = textSize.toFloat(),
+-        onSliderValueChange = { preferences.flowTextSize.set(it.toInt()) },
+-        valueRange = 12f..40f,
+-        title = { Text(stringResource(R.string.flow_sub_size)) },
+-        summary = { Text("$textSize sp") },
+-      )
+-      ExpressiveListPreference(
+-        value = textColor,
+-        onValueChange = { preferences.flowTextColor.set(it) },
+-        values = colors.keys.toList(),
+-        valueToText = { androidx.compose.ui.text.AnnotatedString(colors[it].orEmpty()) },
+-        title = { Text(stringResource(R.string.flow_sub_color)) },
+-        summary = { Text(colors[textColor].orEmpty()) },
+-      )
+-      me.zhanghai.compose.preference.SliderPreference(
+-        value = bottom.toFloat(),
+-        onValueChange = { preferences.flowBottomPercent.set(it.toInt()) },
+-        sliderValue = bottom.toFloat(),
+-        onSliderValueChange = { preferences.flowBottomPercent.set(it.toInt()) },
+-        valueRange = 0f..70f,
+-        title = { Text(stringResource(R.string.flow_sub_position)) },
+-        summary = { Text("$bottom%") },
+-      )
+-      HapticSwitchPreference(
+-        value = autoScroll,
+-        onValueChange = { preferences.flowAutoScroll.set(it) },
+-        title = { Text(stringResource(R.string.flow_sub_autoscroll)) },
+-        summary = { Text(stringResource(R.string.flow_sub_autoscroll_summary)) },
+-      )
+-      me.zhanghai.compose.preference.SliderPreference(
+-        value = speed.toFloat(),
+-        onValueChange = { preferences.flowScrollSpeed.set(it.toInt()) },
+-        sliderValue = speed.toFloat(),
+-        onSliderValueChange = { preferences.flowScrollSpeed.set(it.toInt()) },
+-        valueRange = 20f..150f,
+-        enabled = autoScroll,
+-        title = { Text(stringResource(R.string.flow_sub_speed)) },
+-        summary = { Text("$speed dp/s") },
+-      )
+-      HapticSwitchPreference(
+-        value = background,
+-        onValueChange = { preferences.flowBackground.set(it) },
+-        title = { Text(stringResource(R.string.flow_sub_background)) },
+-        summary = { Text(stringResource(R.string.flow_sub_background_summary)) },
+-      )
+-    }
+-  }
++  PreferenceCard { app.aryan447.mpvium.ui.player.SubtitleStyleControls(preferences) }
+ }
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/components/ThemePicker.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/components/ThemePicker.kt
+index 0b06dd0..71271ce 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/components/ThemePicker.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/components/ThemePicker.kt
+@@ -76,7 +76,7 @@ fun ThemePicker(
+     val selectedCustomIndex = customThemes.indexOfFirst { it.id == selectedCustomThemeId }
+     val targetIndex =
+         if (selectedCustomIndex >= 0) {
+-            builtInCount + 1 + selectedCustomIndex
++            builtInCount + selectedCustomIndex
+         } else {
+             AppTheme.entries.indexOf(currentTheme)
+         }
+@@ -120,15 +120,6 @@ fun ThemePicker(
+                 )
+             }
+ 
+-            item(key = "theme_studio_create") {
+-                ThemeStudioCard(
+-                    onClick = {
+-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+-                        onCreateTheme()
+-                    },
+-                )
+-            }
+-
+             items(customThemes, key = { "custom_theme_${it.id}" }) { theme ->
+                 CustomThemePreviewCard(
+                     theme = theme,
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/components/ThemePreviewCard.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/components/ThemePreviewCard.kt
 index 4e6d9bc..4e6a6a0 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/components/ThemePreviewCard.kt
@@ -594,8 +1415,21 @@ index 4e6d9bc..4e6a6a0 100644
          title = stringResource(theme.titleRes),
          isSelected = isSelected,
          onClick = onClick,
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/streaming/home/StreamingHomeScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/streaming/home/StreamingHomeScreen.kt
+index 6a245ee..9c0273f 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/streaming/home/StreamingHomeScreen.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/streaming/home/StreamingHomeScreen.kt
+@@ -994,7 +994,7 @@ object StreamingHomeScreen : Screen {
+                 .padding(horizontal = 4.dp, vertical = 2.dp),
+             ) {
+               Text(
+-                text = "mpvium",
++                text = "VYBE",
+                 style = MaterialTheme.typography.headlineSmall.copy(
+                   fontWeight = FontWeight.Black,
+                   letterSpacing = (-0.5).sp,
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/theme/AppTheme.kt b/app/src/main/java/app/aryan447/mpvium/ui/theme/AppTheme.kt
-index a3bb1e8..4c893f6 100644
+index a3bb1e8..49c6f04 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/theme/AppTheme.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/theme/AppTheme.kt
 @@ -93,6 +93,17 @@ enum class AppTheme(
@@ -605,13 +1439,13 @@ index a3bb1e8..4c893f6 100644
 +  MonoGlass(
 +    titleRes = R.string.theme_mono_glass,
 +    primaryLight = Color(0xFF2B2D33),
-+    primaryDark = Color(0xFFFFFFFF),
++    primaryDark = Color(0xFFF3EBDD),
 +    secondaryLight = Color(0xFF5C606B),
 +    secondaryDark = Color(0xFFC5C8D0),
 +    tertiaryLight = Color(0xFF6F7380),
 +    tertiaryDark = Color(0xFFA9ADB8),
-+    backgroundLight = Color(0xFFF1F2F5),
-+    backgroundDark = Color(0xFF121317),
++    backgroundLight = Color(0xFFF6F1E7),
++    backgroundDark = Color(0xFF17181C),
 +  ),
    Forest(
      titleRes = R.string.theme_forest,
@@ -623,6 +1457,31 @@ index a3bb1e8..4c893f6 100644
 +
 +val AppTheme.isGlassTheme: Boolean
 +  get() = this == AppTheme.Glass || this == AppTheme.MonoGlass
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/theme/Glass.kt b/app/src/main/java/app/aryan447/mpvium/ui/theme/Glass.kt
+index c26a46d..f833968 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/theme/Glass.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/theme/Glass.kt
+@@ -193,17 +193,17 @@ fun Modifier.glassSheen(
+ fun glassFrostColor(isDark: Boolean, kind: GlassKind = GlassKind.Card): Color {
+   return when (kind) {
+     GlassKind.Chip -> if (isDark) {
+-      Color(0xFF1E1E24).copy(alpha = 0.45f)
++      Color(0xFF8A8F9C).copy(alpha = 0.30f)
+     } else {
+       Color.White.copy(alpha = 0.55f)
+     }
+     GlassKind.Bar -> if (isDark) {
+-      Color(0xFF0E0E12).copy(alpha = GlassTokens.darkSurfaceAlpha)
++      Color(0xFF8A8F9C).copy(alpha = GlassTokens.darkSurfaceAlpha)
+     } else {
+       Color.White.copy(alpha = GlassTokens.lightSurfaceAlpha)
+     }
+     GlassKind.Card -> if (isDark) {
+-      Color(0xFF141418).copy(alpha = GlassTokens.darkCardAlpha)
++      Color(0xFF8A8F9C).copy(alpha = GlassTokens.darkCardAlpha)
+     } else {
+       Color.White.copy(alpha = GlassTokens.lightCardAlpha)
+     }
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/theme/Theme.kt b/app/src/main/java/app/aryan447/mpvium/ui/theme/Theme.kt
 index 41ff05b..030dd81 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/theme/Theme.kt
@@ -644,6 +1503,721 @@ index 41ff05b..030dd81 100644
      ) {
          ThemeTransitionContent {
              MaterialTheme(
+diff --git a/app/src/main/java/app/aryan447/mpvium/utils/media/SubtitleOps.kt b/app/src/main/java/app/aryan447/mpvium/utils/media/SubtitleOps.kt
+index f875c76..edf4965 100644
+--- a/app/src/main/java/app/aryan447/mpvium/utils/media/SubtitleOps.kt
++++ b/app/src/main/java/app/aryan447/mpvium/utils/media/SubtitleOps.kt
+@@ -189,12 +189,20 @@ object SubtitleOps : KoinComponent {
+     val videoDirectory = videoFile.parentFile ?: return
+     val baseName = videoFileName.substringBeforeLast('.')
+ 
+-    val subtitles =
+-      videoDirectory.listFiles()?.filter { file ->
+-        file.isFile &&
+-          isSubtitleFile(file.name) &&
+-          file.nameWithoutExtension.startsWith(baseName, ignoreCase = true)
++    // Compare letters and digits only, so dots, dashes and underscores don't block a match.
++    fun key(name: String) = name.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
++    val videoKeys = listOf(key(baseName), key(videoFile.nameWithoutExtension)).filter { it.isNotEmpty() }
++    val subFolders =
++      videoDirectory.listFiles()?.filter {
++        it.isDirectory && it.name.lowercase(Locale.ROOT) in setOf("subs", "sub", "subtitles", "subtitle")
+       } ?: emptyList()
++    val subtitles =
++      (listOf(videoDirectory) + subFolders)
++        .flatMap { it.listFiles()?.toList() ?: emptyList() }
++        .filter { file ->
++          file.isFile && isSubtitleFile(file.name) &&
++            videoKeys.any { key(file.nameWithoutExtension).startsWith(it) }
++        }
+ 
+     if (subtitles.isNotEmpty()) {
+       withContext(Dispatchers.Main) {
+diff --git a/app/src/main/java/app/aryan447/mpvium/utils/update/UpdateFeature.kt b/app/src/main/java/app/aryan447/mpvium/utils/update/UpdateFeature.kt
+index 1779a30..fb86c4a 100644
+--- a/app/src/main/java/app/aryan447/mpvium/utils/update/UpdateFeature.kt
++++ b/app/src/main/java/app/aryan447/mpvium/utils/update/UpdateFeature.kt
+@@ -275,7 +275,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application)
+ 
+     private val prefs = application.getSharedPreferences("mpvium_prefs", Context.MODE_PRIVATE)
+     private val _isAutoUpdateEnabled = MutableStateFlow(
+-        if (BuildConfig.ENABLE_UPDATE_FEATURE) prefs.getBoolean("auto_update", true) else false
++        if (BuildConfig.ENABLE_UPDATE_FEATURE) prefs.getBoolean("auto_update", false) else false
+     )
+     val isAutoUpdateEnabled: StateFlow<Boolean> = _isAutoUpdateEnabled.asStateFlow()
+ 
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index 46cccd4..de02001 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">عناصر تحكم احترافية</string>
+   <string name="pref_decoder_shader_peek_title">اقتراح ترقية الدقة</string>
+   <string name="pref_decoder_shader_peek_summary">إظهار زر ترقية الدقة لمقاطع الفيديو منخفضة الدقة</string>
+-  <string name="onboarding_page1_title">مرحباً بك في mpvium</string>
++  <string name="onboarding_page1_title">مرحباً بك في VYBE</string>
+   <string name="onboarding_page1_message">إعدادات افتراضية ذكية، وتحكم احترافي. مشغّل مجاني ومفتوح المصدر مدعوم بـ mpv — تشغيل عالي الجودة بدون إعلانات وبدون أذونات غير ضرورية.</string>
+   <string name="onboarding_page2_title">مكتبتك، بطريقتك</string>
+   <string name="onboarding_page2_message">يتم اكتشاف الأفلام والمسلسلات تلقائياً، مع ملصقات ومتابعة المشاهدة وقوائم التشغيل والسجل وتصفح المجلدات مدمجةً.</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">تعديل mpv.conf</string>
+   <string name="pref_advanced_input_conf">تعديل input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">ملكية mpv.conf</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">يمتلك mpvium كل خيار تشغيل</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">يمتلك VYBE كل خيار تشغيل</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d خيار مملوك لـ mpv.conf</item>
+     <item quantity="other">%1$d خيارات مملوكة لـ mpv.conf</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d خيار مملوك لـ mpv.conf</item>
+     <item quantity="other">%1$d خيارات مملوكة لـ mpv.conf</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">يمتلك mpvium كل خيار تشغيل</string>
+-  <string name="pref_mpv_conf_ownership_hint">يترك mpvium هذه الخيارات وشأنها عند بدء تشغيل ملف، فتسود إعدادات mpv.conf الخاصة بك. التغييرات التي تجريها داخل المشغّل لا تزال تُطبّق.</string>
++  <string name="pref_mpv_conf_ownership_inactive">يمتلك VYBE كل خيار تشغيل</string>
++  <string name="pref_mpv_conf_ownership_hint">يترك VYBE هذه الخيارات وشأنها عند بدء تشغيل ملف، فتسود إعدادات mpv.conf الخاصة بك. التغييرات التي تجريها داخل المشغّل لا تزال تُطبّق.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">ملف mpv.conf فارغ. أضف الخيارات التي تريد التحكم بها قبل تحديد المجموعات.</string>
+-  <string name="pref_mpv_conf_ownership_reset">إعادة التعيين إلى افتراضيات mpvium</string>
++  <string name="pref_mpv_conf_ownership_reset">إعادة التعيين إلى افتراضيات VYBE</string>
+   <string name="pref_mpv_conf_ownership_edit_config">تعديل mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d من %2$d خيارات</string>
+   <string name="pref_mpv_conf_ownership_section">مجموعات الخيارات</string>
+diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
+index 722e196..427d804 100644
+--- a/app/src/main/res/values-de/strings.xml
++++ b/app/src/main/res/values-de/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">Profi-Steuerung</string>
+   <string name="pref_decoder_shader_peek_title">Hochskalierung vorschlagen</string>
+   <string name="pref_decoder_shader_peek_summary">Schaltfläche zum Hochskalieren bei Videos mit niedriger Auflösung anzeigen</string>
+-  <string name="onboarding_page1_title">Willkommen bei mpvium</string>
++  <string name="onboarding_page1_title">Willkommen bei VYBE</string>
+   <string name="onboarding_page1_message">Sinnvolle Standards, Profi-Kontrolle. Ein kostenloser Open-Source-Player auf Basis von mpv — hochwertige Wiedergabe ohne Werbung und ohne unnötige Berechtigungen.</string>
+   <string name="onboarding_page2_title">Deine Mediathek, dein Weg</string>
+   <string name="onboarding_page2_message">Filme und Serien werden automatisch erkannt, inklusive Postern, Weiterschauen, Wiedergabelisten, Verlauf und Ordnerbrowser.</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">mpv.conf bearbeiten</string>
+   <string name="pref_advanced_input_conf">input.conf bearbeiten</string>
+   <string name="pref_advanced_mpv_conf_ownership">mpv.conf-Vorrang</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium verwaltet alle Wiedergabeoptionen</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE verwaltet alle Wiedergabeoptionen</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d Option von mpv.conf gesteuert</item>
+     <item quantity="other">%1$d Optionen von mpv.conf gesteuert</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d Option von mpv.conf gesteuert</item>
+     <item quantity="other">%1$d Optionen von mpv.conf gesteuert</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium verwaltet alle Wiedergabeoptionen</string>
+-  <string name="pref_mpv_conf_ownership_hint">mpvium lässt diese Optionen beim Start einer Datei unangetastet, sodass deine mpv.conf Vorrang hat. Änderungen im Player gelten weiterhin.</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE verwaltet alle Wiedergabeoptionen</string>
++  <string name="pref_mpv_conf_ownership_hint">VYBE lässt diese Optionen beim Start einer Datei unangetastet, sodass deine mpv.conf Vorrang hat. Änderungen im Player gelten weiterhin.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">Deine mpv.conf ist leer. Füge die gewünschten Optionen hinzu, bevor du Gruppen auswählst.</string>
+-  <string name="pref_mpv_conf_ownership_reset">Auf mpvium-Standards zurücksetzen</string>
++  <string name="pref_mpv_conf_ownership_reset">Auf VYBE-Standards zurücksetzen</string>
+   <string name="pref_mpv_conf_ownership_edit_config">mpv.conf bearbeiten</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d von %2$d Optionen</string>
+   <string name="pref_mpv_conf_ownership_section">Optionsgruppen</string>
+diff --git a/app/src/main/res/values-es/strings.xml b/app/src/main/res/values-es/strings.xml
+index 4778415..d05a086 100644
+--- a/app/src/main/res/values-es/strings.xml
++++ b/app/src/main/res/values-es/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">Controles pro</string>
+   <string name="pref_decoder_shader_peek_title">Sugerir escalado</string>
+   <string name="pref_decoder_shader_peek_summary">Mostrar un botón Escalar para videos de baja resolución</string>
+-  <string name="onboarding_page1_title">Bienvenido a mpvium</string>
++  <string name="onboarding_page1_title">Bienvenido a VYBE</string>
+   <string name="onboarding_page1_message">Valores predeterminados sensatos, control profesional. Un reproductor gratuito y de código abierto impulsado por mpv — reproducción de alta calidad sin anuncios ni permisos innecesarios.</string>
+   <string name="onboarding_page2_title">Tu biblioteca, a tu manera</string>
+   <string name="onboarding_page2_message">Películas y series se detectan automáticamente, con pósteres, seguir viendo, listas de reproducción, historial y exploración de carpetas integrados.</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">Editar mpv.conf</string>
+   <string name="pref_advanced_input_conf">Editar input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">Propiedad de mpv.conf</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium controla todas las opciones de reproducción</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE controla todas las opciones de reproducción</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d opción controlada por mpv.conf</item>
+     <item quantity="other">%1$d opciones controladas por mpv.conf</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d opción controlada por mpv.conf</item>
+     <item quantity="other">%1$d opciones controladas por mpv.conf</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium controla todas las opciones de reproducción</string>
+-  <string name="pref_mpv_conf_ownership_hint">mpvium deja estas opciones intactas al iniciar un archivo, así que tu mpv.conf prevalece. Los cambios realizados en el reproductor siguen aplicándose.</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE controla todas las opciones de reproducción</string>
++  <string name="pref_mpv_conf_ownership_hint">VYBE deja estas opciones intactas al iniciar un archivo, así que tu mpv.conf prevalece. Los cambios realizados en el reproductor siguen aplicándose.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">Tu mpv.conf está vacío. Añade las opciones que quieres controlar antes de seleccionar grupos.</string>
+-  <string name="pref_mpv_conf_ownership_reset">Restablecer valores de mpvium</string>
++  <string name="pref_mpv_conf_ownership_reset">Restablecer valores de VYBE</string>
+   <string name="pref_mpv_conf_ownership_edit_config">Editar mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d de %2$d opciones</string>
+   <string name="pref_mpv_conf_ownership_section">Grupos de opciones</string>
+diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
+index 0c6c306..8e92d10 100644
+--- a/app/src/main/res/values-fr/strings.xml
++++ b/app/src/main/res/values-fr/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">Contrôles pro</string>
+   <string name="pref_decoder_shader_peek_title">Suggérer la mise à l\'échelle</string>
+   <string name="pref_decoder_shader_peek_summary">Afficher un bouton de mise à l\'échelle pour les vidéos basse résolution</string>
+-  <string name="onboarding_page1_title">Bienvenue dans mpvium</string>
++  <string name="onboarding_page1_title">Bienvenue dans VYBE</string>
+   <string name="onboarding_page1_message">Réglages sensés par défaut, contrôle pro. Un lecteur gratuit et open source propulsé par mpv — lecture de haute qualité sans publicités ni autorisations inutiles.</string>
+   <string name="onboarding_page2_title">Votre bibliothèque, à votre façon</string>
+   <string name="onboarding_page2_message">Les films et séries sont détectés automatiquement, avec affiches, reprise de lecture, listes de lecture, historique et navigation par dossiers intégrés.</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">Modifier mpv.conf</string>
+   <string name="pref_advanced_input_conf">Modifier input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">Priorité de mpv.conf</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium gère toutes les options de lecture</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE gère toutes les options de lecture</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d option gérée par mpv.conf</item>
+     <item quantity="other">%1$d options gérées par mpv.conf</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d option gérée par mpv.conf</item>
+     <item quantity="other">%1$d options gérées par mpv.conf</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium gère toutes les options de lecture</string>
+-  <string name="pref_mpv_conf_ownership_hint">mpvium laisse ces options intactes au démarrage d\'un fichier, donc votre mpv.conf prévaut. Les modifications effectuées dans le lecteur restent appliquées.</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE gère toutes les options de lecture</string>
++  <string name="pref_mpv_conf_ownership_hint">VYBE laisse ces options intactes au démarrage d\'un fichier, donc votre mpv.conf prévaut. Les modifications effectuées dans le lecteur restent appliquées.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">Votre fichier mpv.conf est vide. Ajoutez les options à contrôler avant de sélectionner des groupes.</string>
+-  <string name="pref_mpv_conf_ownership_reset">Réinitialiser aux valeurs de mpvium</string>
++  <string name="pref_mpv_conf_ownership_reset">Réinitialiser aux valeurs de VYBE</string>
+   <string name="pref_mpv_conf_ownership_edit_config">Modifier mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d sur %2$d options</string>
+   <string name="pref_mpv_conf_ownership_section">Groupes d\'options</string>
+diff --git a/app/src/main/res/values-hi/strings.xml b/app/src/main/res/values-hi/strings.xml
+index cbb1464..724a1aa 100644
+--- a/app/src/main/res/values-hi/strings.xml
++++ b/app/src/main/res/values-hi/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">प्रो नियंत्रण</string>
+   <string name="pref_decoder_shader_peek_title">अपस्केलिंग का सुझाव दें</string>
+   <string name="pref_decoder_shader_peek_summary">कम-रिज़ॉल्यूशन वाले वीडियो के लिए अपस्केल बटन दिखाएँ</string>
+-  <string name="onboarding_page1_title">mpvium में आपका स्वागत है</string>
++  <string name="onboarding_page1_title">VYBE में आपका स्वागत है</string>
+   <string name="onboarding_page1_message">समझदार डिफ़ॉल्ट, प्रो-स्तर का नियंत्रण। mpv द्वारा संचालित एक मुफ़्त और ओपन-सोर्स प्लेयर — बिना किसी विज्ञापन और अनावश्यक अनुमतियों के उच्च-गुणवत्ता वाला प्लेबैक।</string>
+   <string name="onboarding_page2_title">आपकी लाइब्रेरी, आपका तरीका</string>
+   <string name="onboarding_page2_message">पोस्टर, देखना जारी रखें, प्लेलिस्ट, इतिहास और फ़ोल्डर ब्राउज़िंग के साथ फ़िल्में और टीवी शो स्वचालित रूप से पहचाने जाते हैं।</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">mpv.conf संपादित करें</string>
+   <string name="pref_advanced_input_conf">input.conf संपादित करें</string>
+   <string name="pref_advanced_mpv_conf_ownership">mpv.conf स्वामित्व</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium हर प्लेबैक विकल्प का स्वामी है</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE हर प्लेबैक विकल्प का स्वामी है</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d विकल्प mpv.conf के स्वामित्व में</item>
+     <item quantity="other">%1$d विकल्प mpv.conf के स्वामित्व में</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d विकल्प mpv.conf के स्वामित्व में</item>
+     <item quantity="other">%1$d विकल्प mpv.conf के स्वामित्व में</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium हर प्लेबैक विकल्प का स्वामी है</string>
+-  <string name="pref_mpv_conf_ownership_hint">फ़ाइल शुरू होने पर mpvium इन विकल्पों को छोड़ देता है, ताकि आपका mpv.conf प्रभावी रहे। प्लेयर में आपके द्वारा किए गए परिवर्तन अभी भी लागू होते हैं।</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE हर प्लेबैक विकल्प का स्वामी है</string>
++  <string name="pref_mpv_conf_ownership_hint">फ़ाइल शुरू होने पर VYBE इन विकल्पों को छोड़ देता है, ताकि आपका mpv.conf प्रभावी रहे। प्लेयर में आपके द्वारा किए गए परिवर्तन अभी भी लागू होते हैं।</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">आपका mpv.conf खाली है। समूह चुनने से पहले वे विकल्प जोड़ें जिन्हें आप नियंत्रित करना चाहते हैं।</string>
+-  <string name="pref_mpv_conf_ownership_reset">mpvium डिफ़ॉल्ट पर रीसेट करें</string>
++  <string name="pref_mpv_conf_ownership_reset">VYBE डिफ़ॉल्ट पर रीसेट करें</string>
+   <string name="pref_mpv_conf_ownership_edit_config">mpv.conf संपादित करें</string>
+   <string name="pref_mpv_conf_ownership_option_count">%2$d में से %1$d विकल्प</string>
+   <string name="pref_mpv_conf_ownership_section">विकल्प समूह</string>
+diff --git a/app/src/main/res/values-in/strings.xml b/app/src/main/res/values-in/strings.xml
+index 8b906be..c3253e9 100644
+--- a/app/src/main/res/values-in/strings.xml
++++ b/app/src/main/res/values-in/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">Kontrol pro</string>
+   <string name="pref_decoder_shader_peek_title">Sarankan peningkatan resolusi</string>
+   <string name="pref_decoder_shader_peek_summary">Tampilkan tombol Tingkatkan untuk video beresolusi rendah</string>
+-  <string name="onboarding_page1_title">Selamat datang di mpvium</string>
++  <string name="onboarding_page1_title">Selamat datang di VYBE</string>
+   <string name="onboarding_page1_message">Default cerdas, kontrol tingkat pro. Pemutar gratis dan sumber terbuka yang didukung mpv — pemutaran berkualitas tinggi tanpa iklan dan tanpa izin yang tidak perlu.</string>
+   <string name="onboarding_page2_title">Pustaka Anda, cara Anda</string>
+   <string name="onboarding_page2_message">Film dan acara TV terdeteksi secara otomatis, lengkap dengan poster, lanjutkan menonton, daftar putar, riwayat, dan penjelajahan folder bawaan.</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">Edit mpv.conf</string>
+   <string name="pref_advanced_input_conf">Edit input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">Kepemilikan mpv.conf</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium memiliki setiap opsi pemutaran</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE memiliki setiap opsi pemutaran</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d opsi dimiliki oleh mpv.conf</item>
+     <item quantity="other">%1$d opsi dimiliki oleh mpv.conf</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d opsi dimiliki oleh mpv.conf</item>
+     <item quantity="other">%1$d opsi dimiliki oleh mpv.conf</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium memiliki setiap opsi pemutaran</string>
+-  <string name="pref_mpv_conf_ownership_hint">mpvium membiarkan opsi ini apa adanya saat file dimulai, sehingga mpv.conf Anda menang. Perubahan yang Anda buat di pemutar tetap berlaku.</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE memiliki setiap opsi pemutaran</string>
++  <string name="pref_mpv_conf_ownership_hint">VYBE membiarkan opsi ini apa adanya saat file dimulai, sehingga mpv.conf Anda menang. Perubahan yang Anda buat di pemutar tetap berlaku.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">mpv.conf Anda kosong. Tambahkan opsi yang ingin Anda kontrol sebelum memilih grup.</string>
+-  <string name="pref_mpv_conf_ownership_reset">Atur ulang ke default mpvium</string>
++  <string name="pref_mpv_conf_ownership_reset">Atur ulang ke default VYBE</string>
+   <string name="pref_mpv_conf_ownership_edit_config">Edit mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d dari %2$d opsi</string>
+   <string name="pref_mpv_conf_ownership_section">Grup opsi</string>
+diff --git a/app/src/main/res/values-it/strings.xml b/app/src/main/res/values-it/strings.xml
+index 6008f62..1a1963f 100644
+--- a/app/src/main/res/values-it/strings.xml
++++ b/app/src/main/res/values-it/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">Controlli pro</string>
+   <string name="pref_decoder_shader_peek_title">Suggerisci upscaling</string>
+   <string name="pref_decoder_shader_peek_summary">Mostra un pulsante Upscaling per i video a bassa risoluzione</string>
+-  <string name="onboarding_page1_title">Benvenuto in mpvium</string>
++  <string name="onboarding_page1_title">Benvenuto in VYBE</string>
+   <string name="onboarding_page1_message">Impostazioni predefinite sensate, controllo avanzato. Un lettore gratuito e open-source basato su mpv — riproduzione di alta qualità senza pubblicità e senza permessi inutili.</string>
+   <string name="onboarding_page2_title">La tua libreria, a modo tuo</string>
+   <string name="onboarding_page2_message">Film e serie TV vengono rilevati automaticamente, con locandine, continua a guardare, playlist, cronologia e navigazione per cartelle integrati.</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">Modifica mpv.conf</string>
+   <string name="pref_advanced_input_conf">Modifica input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">Controllo mpv.conf</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium gestisce ogni opzione di riproduzione</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE gestisce ogni opzione di riproduzione</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d opzione gestita da mpv.conf</item>
+     <item quantity="other">%1$d opzioni gestite da mpv.conf</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d opzione gestita da mpv.conf</item>
+     <item quantity="other">%1$d opzioni gestite da mpv.conf</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium gestisce ogni opzione di riproduzione</string>
+-  <string name="pref_mpv_conf_ownership_hint">mpvium non modifica queste opzioni all\'avvio di un file, così prevale il tuo mpv.conf. Le modifiche effettuate nel lettore vengono comunque applicate.</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE gestisce ogni opzione di riproduzione</string>
++  <string name="pref_mpv_conf_ownership_hint">VYBE non modifica queste opzioni all\'avvio di un file, così prevale il tuo mpv.conf. Le modifiche effettuate nel lettore vengono comunque applicate.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">Il tuo mpv.conf è vuoto. Aggiungi le opzioni che vuoi controllare prima di selezionare i gruppi.</string>
+-  <string name="pref_mpv_conf_ownership_reset">Ripristina predefiniti di mpvium</string>
++  <string name="pref_mpv_conf_ownership_reset">Ripristina predefiniti di VYBE</string>
+   <string name="pref_mpv_conf_ownership_edit_config">Modifica mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d di %2$d opzioni</string>
+   <string name="pref_mpv_conf_ownership_section">Gruppi di opzioni</string>
+diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
+index d2f504a..515a48f 100644
+--- a/app/src/main/res/values-ja/strings.xml
++++ b/app/src/main/res/values-ja/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">プロコントロール</string>
+   <string name="pref_decoder_shader_peek_title">アップスケールを提案</string>
+   <string name="pref_decoder_shader_peek_summary">低解像度動画にアップスケールボタンを表示する</string>
+-  <string name="onboarding_page1_title">mpvium へようこそ</string>
++  <string name="onboarding_page1_title">VYBE へようこそ</string>
+   <string name="onboarding_page1_message">賢明なデフォルト、プロ仕様の操作性。mpv 搭載の無料オープンソースプレーヤー — 広告なし、不要な権限なしで高品質な再生を実現。</string>
+   <string name="onboarding_page2_title">あなたのライブラリを、思いのままに</string>
+   <string name="onboarding_page2_message">映画やTV番組を自動検出し、ポスター、視聴の続き、プレイリスト、履歴、フォルダブラウズ機能を標準搭載。</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">mpv.conf を編集</string>
+   <string name="pref_advanced_input_conf">input.conf を編集</string>
+   <string name="pref_advanced_mpv_conf_ownership">mpv.conf の優先制御</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">すべての再生オプションを mpvium が管理</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">すべての再生オプションを VYBE が管理</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d 個のオプションを mpv.conf が管理</item>
+     <item quantity="other">%1$d 個のオプションを mpv.conf が管理</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d 個のオプションを mpv.conf が管理</item>
+     <item quantity="other">%1$d 個のオプションを mpv.conf が管理</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">すべての再生オプションを mpvium が管理</string>
+-  <string name="pref_mpv_conf_ownership_hint">ファイル再生開始時に mpvium がこれらのオプションを上書きしないため、mpv.conf の設定が優先されます。プレーヤー内で行った変更は引き続き適用されます。</string>
++  <string name="pref_mpv_conf_ownership_inactive">すべての再生オプションを VYBE が管理</string>
++  <string name="pref_mpv_conf_ownership_hint">ファイル再生開始時に VYBE がこれらのオプションを上書きしないため、mpv.conf の設定が優先されます。プレーヤー内で行った変更は引き続き適用されます。</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">mpv.conf が空です。グループを選択する前に、制御したいオプションを追加してください。</string>
+-  <string name="pref_mpv_conf_ownership_reset">mpvium のデフォルトに戻す</string>
++  <string name="pref_mpv_conf_ownership_reset">VYBE のデフォルトに戻す</string>
+   <string name="pref_mpv_conf_ownership_edit_config">mpv.conf を編集</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d オプション</string>
+   <string name="pref_mpv_conf_ownership_section">オプショングループ</string>
+diff --git a/app/src/main/res/values-ko/strings.xml b/app/src/main/res/values-ko/strings.xml
+index 4a2baf6..c599ab4 100644
+--- a/app/src/main/res/values-ko/strings.xml
++++ b/app/src/main/res/values-ko/strings.xml
+@@ -440,7 +440,7 @@
+   <string name="pref_mpv_conf_ownership_inactive">mpvium이 모든 재생 옵션을 관리합니다</string>
+   <string name="pref_mpv_conf_ownership_hint">파일이 시작될 때 mpvium이 이 옵션들을 건드리지 않으므로 mpv.conf 설정이 우선 적용됩니다. 플레이어 내에서 직접 변경한 사항은 계속 적용됩니다.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">mpv.conf가 비어 있습니다. 그룹을 선택하기 전에 제어하려는 옵션을 추가하세요.</string>
+-  <string name="pref_mpv_conf_ownership_reset">mpvium 기본값으로 재설정</string>
++  <string name="pref_mpv_conf_ownership_reset">VYBE 기본값으로 재설정</string>
+   <string name="pref_mpv_conf_ownership_edit_config">mpv.conf 편집</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d 옵션</string>
+   <string name="pref_mpv_conf_ownership_section">옵션 그룹</string>
+diff --git a/app/src/main/res/values-pl/strings.xml b/app/src/main/res/values-pl/strings.xml
+index e1dbcae..c878063 100644
+--- a/app/src/main/res/values-pl/strings.xml
++++ b/app/src/main/res/values-pl/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">Kontrolki pro</string>
+   <string name="pref_decoder_shader_peek_title">Sugeruj skalowanie</string>
+   <string name="pref_decoder_shader_peek_summary">Pokazuj przycisk Skalowanie dla filmów o niskiej rozdzielczości</string>
+-  <string name="onboarding_page1_title">Witaj w mpvium</string>
++  <string name="onboarding_page1_title">Witaj w VYBE</string>
+   <string name="onboarding_page1_message">Rozsądne domyślne ustawienia, pełna kontrola. Darmowy odtwarzacz open-source oparty na mpv — wysoka jakość odtwarzania bez reklam i zbędnych uprawnień.</string>
+   <string name="onboarding_page2_title">Twoja biblioteka, po Twojemu</string>
+   <string name="onboarding_page2_message">Filmy i seriale są wykrywane automatycznie, z wbudowanymi plakatami, sekcją Oglądaj dalej, listami odtwarzania, historią i przeglądaniem folderów.</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">Edytuj mpv.conf</string>
+   <string name="pref_advanced_input_conf">Edytuj input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">Pierwszeństwo mpv.conf</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium zarządza każdą opcją odtwarzania</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE zarządza każdą opcją odtwarzania</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d opcja zarządzana przez mpv.conf</item>
+     <item quantity="few">%1$d opcje zarządzane przez mpv.conf</item>
+@@ -441,10 +441,10 @@
+     <item quantity="many">%1$d opcji zarządzanych przez mpv.conf</item>
+     <item quantity="other">%1$d opcji zarządzanych przez mpv.conf</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium zarządza każdą opcją odtwarzania</string>
+-  <string name="pref_mpv_conf_ownership_hint">mpvium nie zmienia tych opcji po uruchomieniu pliku, więc Twój mpv.conf ma pierwszeństwo. Zmiany wprowadzone w odtwarzaczu nadal działają.</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE zarządza każdą opcją odtwarzania</string>
++  <string name="pref_mpv_conf_ownership_hint">VYBE nie zmienia tych opcji po uruchomieniu pliku, więc Twój mpv.conf ma pierwszeństwo. Zmiany wprowadzone w odtwarzaczu nadal działają.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">Twój plik mpv.conf jest pusty. Dodaj opcje, którymi chcesz sterować, przed wyborem grup.</string>
+-  <string name="pref_mpv_conf_ownership_reset">Przywróć domyślne mpvium</string>
++  <string name="pref_mpv_conf_ownership_reset">Przywróć domyślne VYBE</string>
+   <string name="pref_mpv_conf_ownership_edit_config">Edytuj mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d z %2$d opcji</string>
+   <string name="pref_mpv_conf_ownership_section">Grupy opcji</string>
+diff --git a/app/src/main/res/values-pt-rBR/strings.xml b/app/src/main/res/values-pt-rBR/strings.xml
+index e2f0a4c..74e9277 100644
+--- a/app/src/main/res/values-pt-rBR/strings.xml
++++ b/app/src/main/res/values-pt-rBR/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">Controles pro</string>
+   <string name="pref_decoder_shader_peek_title">Sugerir aprimoramento</string>
+   <string name="pref_decoder_shader_peek_summary">Mostrar um botão Aprimorar para vídeos de baixa resolução</string>
+-  <string name="onboarding_page1_title">Bem-vindo ao mpvium</string>
++  <string name="onboarding_page1_title">Bem-vindo ao VYBE</string>
+   <string name="onboarding_page1_message">Padrões sensatos, controle profissional. Um reprodutor gratuito e de código aberto com motor mpv — reprodução de alta qualidade sem anúncios e sem permissões desnecessárias.</string>
+   <string name="onboarding_page2_title">Sua biblioteca, do seu jeito</string>
+   <string name="onboarding_page2_message">Filmes e séries são detectados automaticamente, com pôsteres, continuar assistindo, listas de reprodução, histórico e navegação por pastas integrados.</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">Editar mpv.conf</string>
+   <string name="pref_advanced_input_conf">Editar input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">Propriedade do mpv.conf</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium controla todas as opções de reprodução</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE controla todas as opções de reprodução</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d opção controlada pelo mpv.conf</item>
+     <item quantity="other">%1$d opções controladas pelo mpv.conf</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d opção controlada pelo mpv.conf</item>
+     <item quantity="other">%1$d opções controladas pelo mpv.conf</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium controla todas as opções de reprodução</string>
+-  <string name="pref_mpv_conf_ownership_hint">O mpvium não altera essas opções ao iniciar um arquivo, então o seu mpv.conf prevalece. Alterações feitas no reprodutor continuam valendo.</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE controla todas as opções de reprodução</string>
++  <string name="pref_mpv_conf_ownership_hint">O VYBE não altera essas opções ao iniciar um arquivo, então o seu mpv.conf prevalece. Alterações feitas no reprodutor continuam valendo.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">Seu mpv.conf está vazio. Adicione as opções que deseja controlar antes de selecionar os grupos.</string>
+-  <string name="pref_mpv_conf_ownership_reset">Restaurar padrões do mpvium</string>
++  <string name="pref_mpv_conf_ownership_reset">Restaurar padrões do VYBE</string>
+   <string name="pref_mpv_conf_ownership_edit_config">Editar mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d de %2$d opções</string>
+   <string name="pref_mpv_conf_ownership_section">Grupos de opções</string>
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index 825ae00..df0b575 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">Про-управление</string>
+   <string name="pref_decoder_shader_peek_title">Предлагать апскейл</string>
+   <string name="pref_decoder_shader_peek_summary">Показывать кнопку «Апскейл» для видео с низким разрешением</string>
+-  <string name="onboarding_page1_title">Добро пожаловать в mpvium</string>
++  <string name="onboarding_page1_title">Добро пожаловать в VYBE</string>
+   <string name="onboarding_page1_message">Разумные умолчания, полный контроль. Бесплатный плеер с открытым исходным кодом на базе mpv — качественное воспроизведение без рекламы и лишних разрешений.</string>
+   <string name="onboarding_page2_title">Ваша библиотека по-вашему</string>
+   <string name="onboarding_page2_message">Фильмы и сериалы определяются автоматически, со встроенными постерами, разделом «Продолжить просмотр», плейлистами, историей и просмотром папок.</string>
+@@ -429,7 +429,7 @@
+   <string name="pref_advanced_mpv_conf">Редактировать mpv.conf</string>
+   <string name="pref_advanced_input_conf">Редактировать input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">Приоритет mpv.conf</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium управляет всеми параметрами воспроизведения</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE управляет всеми параметрами воспроизведения</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d параметр управляется mpv.conf</item>
+     <item quantity="few">%1$d параметра управляются mpv.conf</item>
+@@ -443,10 +443,10 @@
+     <item quantity="many">%1$d параметров управляются mpv.conf</item>
+     <item quantity="other">%1$d параметров управляются mpv.conf</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium управляет всеми параметрами воспроизведения</string>
+-  <string name="pref_mpv_conf_ownership_hint">mpvium не меняет эти параметры при запуске файла, поэтому действует ваш mpv.conf. Изменения, сделанные в плеере, всё равно применяются.</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE управляет всеми параметрами воспроизведения</string>
++  <string name="pref_mpv_conf_ownership_hint">VYBE не меняет эти параметры при запуске файла, поэтому действует ваш mpv.conf. Изменения, сделанные в плеере, всё равно применяются.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">Ваш mpv.conf пуст. Добавьте нужные параметры перед выбором групп.</string>
+-  <string name="pref_mpv_conf_ownership_reset">Сбросить к настройкам mpvium</string>
++  <string name="pref_mpv_conf_ownership_reset">Сбросить к настройкам VYBE</string>
+   <string name="pref_mpv_conf_ownership_edit_config">Редактировать mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d из %2$d параметров</string>
+   <string name="pref_mpv_conf_ownership_section">Группы параметров</string>
+diff --git a/app/src/main/res/values-tr/strings.xml b/app/src/main/res/values-tr/strings.xml
+index b77ca2f..6142fb2 100644
+--- a/app/src/main/res/values-tr/strings.xml
++++ b/app/src/main/res/values-tr/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">Profesyonel kontroller</string>
+   <string name="pref_decoder_shader_peek_title">Yükseltme öner</string>
+   <string name="pref_decoder_shader_peek_summary">Düşük çözünürlüklü videolar için Yükselt düğmesi göster</string>
+-  <string name="onboarding_page1_title">mpvium\'a hoş geldiniz</string>
++  <string name="onboarding_page1_title">VYBE\'a hoş geldiniz</string>
+   <string name="onboarding_page1_message">Akıllı varsayılanlar, profesyonel düzeyde kontrol. mpv destekli ücretsiz ve açık kaynaklı bir oynatıcı — reklam yok, gereksiz izin yok, yüksek kaliteli oynatma.</string>
+   <string name="onboarding_page2_title">Kitaplığınız, sizin tarzınız</string>
+   <string name="onboarding_page2_message">Filmler ve diziler otomatik olarak algılanır; posterler, izlemeye devam et, oynatma listeleri, geçmiş ve klasör tarama yerleşik olarak gelir.</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">mpv.conf düzenle</string>
+   <string name="pref_advanced_input_conf">input.conf düzenle</string>
+   <string name="pref_advanced_mpv_conf_ownership">mpv.conf sahipliği</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">Tüm oynatma seçenekleri mpvium\'a aittir</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">Tüm oynatma seçenekleri VYBE\'a aittir</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d seçenek mpv.conf\'a ait</item>
+     <item quantity="other">%1$d seçenek mpv.conf\'a ait</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d seçenek mpv.conf\'a ait</item>
+     <item quantity="other">%1$d seçenek mpv.conf\'a ait</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">Tüm oynatma seçenekleri mpvium\'a aittir</string>
+-  <string name="pref_mpv_conf_ownership_hint">Bir dosya başladığında mpvium bu seçeneklere dokunmaz, böylece mpv.conf dosyanız geçerli olur. Oynatıcıda yaptığınız değişiklikler yine de uygulanır.</string>
++  <string name="pref_mpv_conf_ownership_inactive">Tüm oynatma seçenekleri VYBE\'a aittir</string>
++  <string name="pref_mpv_conf_ownership_hint">Bir dosya başladığında VYBE bu seçeneklere dokunmaz, böylece mpv.conf dosyanız geçerli olur. Oynatıcıda yaptığınız değişiklikler yine de uygulanır.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">mpv.conf dosyanız boş. Grupları seçmeden önce kontrol etmek istediğiniz seçenekleri ekleyin.</string>
+-  <string name="pref_mpv_conf_ownership_reset">mpvium varsayılanlarına sıfırla</string>
++  <string name="pref_mpv_conf_ownership_reset">VYBE varsayılanlarına sıfırla</string>
+   <string name="pref_mpv_conf_ownership_edit_config">mpv.conf düzenle</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d seçenek</string>
+   <string name="pref_mpv_conf_ownership_section">Seçenek grupları</string>
+diff --git a/app/src/main/res/values-uk/strings.xml b/app/src/main/res/values-uk/strings.xml
+index 4ff0669..4c75bcb 100644
+--- a/app/src/main/res/values-uk/strings.xml
++++ b/app/src/main/res/values-uk/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">Профі-керування</string>
+   <string name="pref_decoder_shader_peek_title">Пропонувати апскейл</string>
+   <string name="pref_decoder_shader_peek_summary">Показувати кнопку «Апскейл» для відео з низькою роздільною здатністю</string>
+-  <string name="onboarding_page1_title">Ласкаво просимо до mpvium</string>
++  <string name="onboarding_page1_title">Ласкаво просимо до VYBE</string>
+   <string name="onboarding_page1_message">Розумні стандартні налаштування, профі-контроль. Безкоштовний плеєр із відкритим кодом на базі mpv — якісне відтворення без реклами та зайвих дозволів.</string>
+   <string name="onboarding_page2_title">Ваша бібліотека — ваші правила</string>
+   <string name="onboarding_page2_message">Фільми та серіали визначаються автоматично, з постерами, розділом «Продовжити перегляд», плейлистами, історією та переглядом папок.</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">Редагувати mpv.conf</string>
+   <string name="pref_advanced_input_conf">Редагувати input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">Пріоритет mpv.conf</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium керує всіма параметрами відтворення</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE керує всіма параметрами відтворення</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d параметр керується mpv.conf</item>
+     <item quantity="few">%1$d параметри керуються mpv.conf</item>
+@@ -441,10 +441,10 @@
+     <item quantity="many">%1$d параметрів керуються mpv.conf</item>
+     <item quantity="other">%1$d параметрів керуються mpv.conf</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium керує всіма параметрами відтворення</string>
+-  <string name="pref_mpv_conf_ownership_hint">mpvium не змінює ці параметри під час запуску файлу, тож діє ваш mpv.conf. Зміни, зроблені в плеєрі, однаково застосовуються.</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE керує всіма параметрами відтворення</string>
++  <string name="pref_mpv_conf_ownership_hint">VYBE не змінює ці параметри під час запуску файлу, тож діє ваш mpv.conf. Зміни, зроблені в плеєрі, однаково застосовуються.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">Ваш mpv.conf порожній. Додайте потрібні параметри перед вибором груп.</string>
+-  <string name="pref_mpv_conf_ownership_reset">Скинути до стандартних mpvium</string>
++  <string name="pref_mpv_conf_ownership_reset">Скинути до стандартних VYBE</string>
+   <string name="pref_mpv_conf_ownership_edit_config">Редагувати mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d з %2$d параметрів</string>
+   <string name="pref_mpv_conf_ownership_section">Групи параметрів</string>
+diff --git a/app/src/main/res/values-vi/strings.xml b/app/src/main/res/values-vi/strings.xml
+index 7600893..3fe63c0 100644
+--- a/app/src/main/res/values-vi/strings.xml
++++ b/app/src/main/res/values-vi/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">Điều khiển nâng cao</string>
+   <string name="pref_decoder_shader_peek_title">Đề xuất nâng cấp</string>
+   <string name="pref_decoder_shader_peek_summary">Hiển thị nút Nâng cấp cho các video có độ phân giải thấp</string>
+-  <string name="onboarding_page1_title">Chào mừng đến với mpvium</string>
++  <string name="onboarding_page1_title">Chào mừng đến với VYBE</string>
+   <string name="onboarding_page1_message">Mặc định hợp lý, tùy chỉnh chuyên sâu. Trình phát miễn phí và mã nguồn mở chạy trên nền mpv — phát lại chất lượng cao, không quảng cáo và không yêu cầu quyền thừa thãi.</string>
+   <string name="onboarding_page2_title">Thư viện của bạn, theo cách của bạn</string>
+   <string name="onboarding_page2_message">Tự động nhận diện phim lẻ và phim bộ, tích hợp sẵn áp phích, tiếp tục xem, danh sách phát, lịch sử và duyệt thư mục.</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">Chỉnh sửa mpv.conf</string>
+   <string name="pref_advanced_input_conf">Chỉnh sửa input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">Quyền kiểm soát của mpv.conf</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium kiểm soát mọi tùy chọn phát lại</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE kiểm soát mọi tùy chọn phát lại</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d tùy chọn do mpv.conf kiểm soát</item>
+     <item quantity="other">%1$d tùy chọn do mpv.conf kiểm soát</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d tùy chọn do mpv.conf kiểm soát</item>
+     <item quantity="other">%1$d tùy chọn do mpv.conf kiểm soát</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium kiểm soát mọi tùy chọn phát lại</string>
+-  <string name="pref_mpv_conf_ownership_hint">mpvium sẽ bỏ qua các tùy chọn này khi mở tệp để mpv.conf của bạn được ưu tiên. Các thay đổi bạn thực hiện trong trình phát vẫn có hiệu lực.</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE kiểm soát mọi tùy chọn phát lại</string>
++  <string name="pref_mpv_conf_ownership_hint">VYBE sẽ bỏ qua các tùy chọn này khi mở tệp để mpv.conf của bạn được ưu tiên. Các thay đổi bạn thực hiện trong trình phát vẫn có hiệu lực.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">Tệp mpv.conf của bạn đang trống. Hãy thêm các tùy chọn bạn muốn kiểm soát trước khi chọn nhóm.</string>
+-  <string name="pref_mpv_conf_ownership_reset">Đặt lại về mặc định mpvium</string>
++  <string name="pref_mpv_conf_ownership_reset">Đặt lại về mặc định VYBE</string>
+   <string name="pref_mpv_conf_ownership_edit_config">Chỉnh sửa mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d tùy chọn</string>
+   <string name="pref_mpv_conf_ownership_section">Nhóm tùy chọn</string>
+diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
+index fc1d2d9..fbe7b23 100644
+--- a/app/src/main/res/values-zh-rCN/strings.xml
++++ b/app/src/main/res/values-zh-rCN/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">专业控制</string>
+   <string name="pref_decoder_shader_peek_title">建议开启超分</string>
+   <string name="pref_decoder_shader_peek_summary">为低分辨率视频显示“超分”按钮</string>
+-  <string name="onboarding_page1_title">欢迎使用 mpvium</string>
++  <string name="onboarding_page1_title">欢迎使用 VYBE</string>
+   <string name="onboarding_page1_message">合理默认，专业控制。基于 mpv 驱动的免费开源播放器 — 高画质播放、无广告、无多余权限。</string>
+   <string name="onboarding_page2_title">你的媒体库，由你做主</string>
+   <string name="onboarding_page2_message">自动识别电影和剧集，内置海报墙、继续观看、播放列表、历史记录与文件夹浏览功能。</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">编辑 mpv.conf</string>
+   <string name="pref_advanced_input_conf">编辑 input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">mpv.conf 接管控制</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">所有播放选项均由 mpvium 控制</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">所有播放选项均由 VYBE 控制</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d 个选项由 mpv.conf 控制</item>
+     <item quantity="other">%1$d 个选项由 mpv.conf 控制</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d 个选项由 mpv.conf 控制</item>
+     <item quantity="other">%1$d 个选项由 mpv.conf 控制</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">所有播放选项均由 mpvium 控制</string>
+-  <string name="pref_mpv_conf_ownership_hint">文件开始播放时 mpvium 不会覆盖这些选项，使你的 mpv.conf 生效。你在播放器中手动所做的更改仍会应用。</string>
++  <string name="pref_mpv_conf_ownership_inactive">所有播放选项均由 VYBE 控制</string>
++  <string name="pref_mpv_conf_ownership_hint">文件开始播放时 VYBE 不会覆盖这些选项，使你的 mpv.conf 生效。你在播放器中手动所做的更改仍会应用。</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">你的 mpv.conf 为空。请先添加你想控制的选项，再选择选项组。</string>
+-  <string name="pref_mpv_conf_ownership_reset">重置为 mpvium 默认值</string>
++  <string name="pref_mpv_conf_ownership_reset">重置为 VYBE 默认值</string>
+   <string name="pref_mpv_conf_ownership_edit_config">编辑 mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d 个选项</string>
+   <string name="pref_mpv_conf_ownership_section">选项组</string>
+diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
+index cadbf08..9f1d054 100644
+--- a/app/src/main/res/values-zh-rTW/strings.xml
++++ b/app/src/main/res/values-zh-rTW/strings.xml
+@@ -115,7 +115,7 @@
+   <string name="player_sheets_pro_controls">專業控制</string>
+   <string name="pref_decoder_shader_peek_title">建議開啟升頻</string>
+   <string name="pref_decoder_shader_peek_summary">為低解析度影片顯示「升頻」按鈕</string>
+-  <string name="onboarding_page1_title">歡迎使用 mpvium</string>
++  <string name="onboarding_page1_title">歡迎使用 VYBE</string>
+   <string name="onboarding_page1_message">合理預設，專業控制。由 mpv 驅動的免費開源播放器 — 高畫質播放、無廣告、無多餘權限。</string>
+   <string name="onboarding_page2_title">你的媒體庫，由你作主</string>
+   <string name="onboarding_page2_message">自動辨識電影和影集，內建海報牆、繼續觀看、播放清單、歷史紀錄與資料夾瀏覽功能。</string>
+@@ -427,7 +427,7 @@
+   <string name="pref_advanced_mpv_conf">編輯 mpv.conf</string>
+   <string name="pref_advanced_input_conf">編輯 input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">mpv.conf 接管控制</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">所有播放選項均由 mpvium 控制</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">所有播放選項均由 VYBE 控制</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d 個選項由 mpv.conf 控制</item>
+     <item quantity="other">%1$d 個選項由 mpv.conf 控制</item>
+@@ -437,10 +437,10 @@
+     <item quantity="one">%1$d 個選項由 mpv.conf 控制</item>
+     <item quantity="other">%1$d 個選項由 mpv.conf 控制</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">所有播放選項均由 mpvium 控制</string>
+-  <string name="pref_mpv_conf_ownership_hint">檔案開始播放時 mpvium 不會覆寫這些選項，讓你的 mpv.conf 優先生效。你在播放器中手動所做的變更仍會套用。</string>
++  <string name="pref_mpv_conf_ownership_inactive">所有播放選項均由 VYBE 控制</string>
++  <string name="pref_mpv_conf_ownership_hint">檔案開始播放時 VYBE 不會覆寫這些選項，讓你的 mpv.conf 優先生效。你在播放器中手動所做的變更仍會套用。</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">你的 mpv.conf 為空。請先加入你想控制的選項，再選擇選項群組。</string>
+-  <string name="pref_mpv_conf_ownership_reset">重設為 mpvium 預設值</string>
++  <string name="pref_mpv_conf_ownership_reset">重設為 VYBE 預設值</string>
+   <string name="pref_mpv_conf_ownership_edit_config">編輯 mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d 個選項</string>
+   <string name="pref_mpv_conf_ownership_section">選項群組</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index cf64a2c..9a72e2a 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -90,8 +90,8 @@
+   <string name="onboarding_get_started">Get started</string>
+   <string name="onboarding_replay">Replay welcome tour</string>
+   <string name="home_whats_new">What\'s new</string>
+-  <string name="changelog_title">What\'s new in mpvium</string>
+-  <string name="changelog_message">mpvium has been updated to %1$s. View the latest release notes and screenshots online.</string>
++  <string name="changelog_title">What\'s new in VYBE</string>
++  <string name="changelog_message">VYBE has been updated to %1$s. View the latest release notes and screenshots online.</string>
+   <string name="changelog_open_web">View changelog</string>
+   <string name="changelog_later">Later</string>
+   <string name="changelog_url" translatable="false">https://mpvium.pages.dev/changelog/</string>
+@@ -129,7 +129,7 @@
+   <string name="player_sheets_pro_controls">Pro controls</string>
+   <string name="pref_decoder_shader_peek_title">Suggest upscaling</string>
+   <string name="pref_decoder_shader_peek_summary">Show an Upscale button for low-resolution videos</string>
+-  <string name="onboarding_page1_title">Welcome to mpvium</string>
++  <string name="onboarding_page1_title">Welcome to VYBE</string>
+   <string name="onboarding_page1_message">Sane defaults, pro-level control. A free and open-source player powered by mpv — high-quality playback with no ads and no unnecessary permissions.</string>
+   <string name="onboarding_page2_title">Your library, your way</string>
+   <string name="onboarding_page2_message">Movies and TV shows are detected automatically, with posters, continue watching, playlists, history and folder browsing built in.</string>
+@@ -469,7 +469,7 @@
+   <string name="pref_advanced_mpv_conf">Edit mpv.conf</string>
+   <string name="pref_advanced_input_conf">Edit input.conf</string>
+   <string name="pref_advanced_mpv_conf_ownership">mpv.conf ownership</string>
+-  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium owns every playback option</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">VYBE owns every playback option</string>
+   <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
+     <item quantity="one">%1$d option owned by mpv.conf</item>
+     <item quantity="other">%1$d options owned by mpv.conf</item>
+@@ -479,10 +479,10 @@
+     <item quantity="one">%1$d option owned by mpv.conf</item>
+     <item quantity="other">%1$d options owned by mpv.conf</item>
+   </plurals>
+-  <string name="pref_mpv_conf_ownership_inactive">mpvium owns every playback option</string>
+-  <string name="pref_mpv_conf_ownership_hint">mpvium leaves these options alone when a file starts, so your mpv.conf wins. Changes you make in the player still apply.</string>
++  <string name="pref_mpv_conf_ownership_inactive">VYBE owns every playback option</string>
++  <string name="pref_mpv_conf_ownership_hint">VYBE leaves these options alone when a file starts, so your mpv.conf wins. Changes you make in the player still apply.</string>
+   <string name="pref_mpv_conf_ownership_empty_config_warning">Your mpv.conf is empty. Add the options you want to control before selecting groups.</string>
+-  <string name="pref_mpv_conf_ownership_reset">Reset to mpvium defaults</string>
++  <string name="pref_mpv_conf_ownership_reset">Reset to VYBE defaults</string>
+   <string name="pref_mpv_conf_ownership_edit_config">Edit mpv.conf</string>
+   <string name="pref_mpv_conf_ownership_option_count">%1$d of %2$d options</string>
+   <string name="pref_mpv_conf_ownership_section">Option groups</string>
+@@ -549,7 +549,7 @@
+   <string name="pref_about_title">About</string>
+   <string name="pref_about_summary">Acknowledgments, licenses</string>
+   <string name="pref_about_oss_libraries">Libraries</string>
+-  <string name="pref_about_support_title">Support mpvium</string>
++  <string name="pref_about_support_title">Support VYBE</string>
+   <string name="pref_about_support_summary">Free and ad-free. Buy Me a Coffee or star on GitHub</string>
+   <string name="player_sheets_add_ext_sub">Add external subtitles</string>
+   <string name="player_sheets_add_ext_audio">Add external audio tracks</string>
+@@ -1106,7 +1106,7 @@
+   <string name="mediainfo_badge_forced">Forced</string>
+   <string name="mediainfo_badge_sdh">SDH (Hearing Impaired)</string>
+   <string name="mediainfo_your_device">Your device: %1$s</string>
+-  <string name="mediainfo_footer">Generated by mpvium using MediaInfoLib</string>
++  <string name="mediainfo_footer">Generated by VYBE using MediaInfoLib</string>
+   <string name="mediainfo_metric_resolution">Resolution</string>
+   <string name="mediainfo_metric_bitrate">Bitrate</string>
+   <string name="mediainfo_metric_color_hdr">Color &amp; HDR</string>
+@@ -1140,7 +1140,7 @@
+   <string name="mediainfo_explain_bitrate_balanced">Smart balance between sharp picture quality and file size.</string>
+   <string name="mediainfo_explain_bitrate_compressed">Heavily compressed — dark or fast scenes may show blockiness.</string>
+   <string name="mediainfo_explain_hdr_native">Your screen natively supports this HDR format for brighter highlights and deeper colors.</string>
+-  <string name="mediainfo_explain_hdr_tonemapped">Your screen doesn\'t support this HDR format directly — mpvium adapts the colors automatically.</string>
++  <string name="mediainfo_explain_hdr_tonemapped">Your screen doesn\'t support this HDR format directly — VYBE adapts the colors automatically.</string>
+   <string name="mediainfo_explain_hdr_10bit">10-bit color depth prevents ugly color banding in skies and dark scenes.</string>
+   <string name="mediainfo_explain_hdr_standard">Standard 8-bit color supported by every display.</string>
+   <string name="mediainfo_explain_hw_ready">Plays smoothly using your device\'s dedicated video chip for low battery use.</string>
+@@ -1153,7 +1153,7 @@
+   <string name="mediainfo_explain_overall_overkill">Plays smoothly, though this file packs more resolution or surround detail than your device can output natively.</string>
+   <string name="mediainfo_explain_overall_spot_on">Ideal match — resolution, color, codec, and audio line up cleanly with your device\'s hardware.</string>
+   <string name="mediainfo_explain_overall_great">High-quality file that your device plays comfortably with crisp picture and clean sound.</string>
+-  <string name="mediainfo_explain_overall_good">Solid everyday quality — mpvium adapts color and audio automatically for your device.</string>
++  <string name="mediainfo_explain_overall_good">Solid everyday quality — VYBE adapts color and audio automatically for your device.</string>
+   <string name="mediainfo_explain_overall_low">Lower quality than your screen can show — expect softer detail in full screen.</string>
+   <string name="mediainfo_tracks_summary_subtitle">%1$d video • %2$d audio • %3$d subtitles</string>
+   <string name="mediainfo_track_video_detail">%1$d-bit %2$s • %3$s</string>
 diff --git a/app/src/main/res/values/strings_custom.xml b/app/src/main/res/values/strings_custom.xml
 new file mode 100644
 index 0000000..53fecdd

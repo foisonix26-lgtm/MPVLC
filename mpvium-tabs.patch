@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index a8bfc2e..4b2a2f0 100644
+index a8bfc2e..8a58179 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -22,7 +22,9 @@ android {
@@ -13,6 +13,30 @@ index a8bfc2e..4b2a2f0 100644
  
      vectorDrawables {
        useSupportLibrary = true
+@@ -261,6 +263,9 @@ dependencies {
+   implementation(libs.kotlinx.immutable.collections)
+   implementation(libs.kotlinx.serialization.json)
+   implementation(libs.okhttp)
++  // yt-dlp, Python and FFmpeg for the downloader.
++  implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
++  implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+ 
+   implementation(libs.truetype.parser)
+   implementation(libs.fsaf)
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index f2c07da..3369d7a 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -102,3 +102,9 @@
+ -dontwarn java.beans.**
+ -dontwarn javax.script.**
+ -dontwarn jdk.dynalink.**
++
++-keep class com.yausername.** { *; }
++-keep class org.apache.commons.compress.** { *; }
++-keep class com.fasterxml.jackson.** { *; }
++-dontwarn org.apache.commons.compress.**
++-dontwarn com.fasterxml.jackson.**
 diff --git a/app/src/debug/res/values/strings.xml b/app/src/debug/res/values/strings.xml
 index 66abda4..25c9ef6 100644
 --- a/app/src/debug/res/values/strings.xml
@@ -78,38 +102,39 @@ index 72bff29..b04d5d0 100644
          darkScrim = Color.Transparent.toArgb(),
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadOption.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadOption.kt
 new file mode 100644
-index 0000000..dfd5299
+index 0000000..c15b461
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadOption.kt
 @@ -0,0 +1,11 @@
 +package app.aryan447.mpvium.download
 +
-+/** One choice offered for a link. With both URLs set, the two streams are merged into one MP4. */
++/** One requested download. The other choices come from [DownloadSettings]. */
 +data class DownloadOption(
-+  val label: String,
 +  val title: String,
-+  val videoUrl: String?,
-+  val audioUrl: String?,
-+  val extension: String,
-+  val subtitles: List<Pair<String, String>> = emptyList(),
-+)
++  val pageUrl: String,
++  val audioOnly: Boolean = false,
++  val maxHeight: Int = 1080,
++) {
++  val label: String get() = if (audioOnly) "Audio" else if (maxHeight == 0) "Best video" else "Video ${maxHeight}p"
++}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
 new file mode 100644
-index 0000000..7e8a0a5
+index 0000000..61faa4f
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,199 @@
 +package app.aryan447.mpvium.download
 +
 +import android.content.Context
 +import android.content.Intent
 +import android.os.Environment
 +import androidx.core.content.ContextCompat
++import com.yausername.youtubedl_android.YoutubeDLRequest
 +import kotlinx.coroutines.flow.MutableStateFlow
 +import kotlinx.coroutines.flow.update
 +import java.io.File
 +
-+enum class DownloadState { Running, Waiting, Saved, Failed }
++enum class DownloadState { Running, Waiting, Paused, Saved, Failed }
 +
 +data class QueueItem(
 +  val id: Long,
@@ -123,10 +148,48 @@ index 0000000..7e8a0a5
 +object DownloadQueue {
 +  val items = MutableStateFlow(emptyList<QueueItem>())
 +  private var nextId = 1L
++  private var store: android.content.SharedPreferences? = null
++
++  /** Restores the list from the last session; unfinished downloads come back paused. */
++  @Synchronized
++  fun load(context: Context) {
++    if (store != null) return
++    val prefs = context.applicationContext.getSharedPreferences("download_queue", Context.MODE_PRIVATE)
++    store = prefs
++    val saved = org.json.JSONArray(prefs.getString("items", "[]"))
++    items.value =
++      (0 until saved.length()).map { index ->
++        val o = saved.getJSONObject(index)
++        val state = DownloadState.valueOf(o.getString("state"))
++        val unfinished = state == DownloadState.Running || state == DownloadState.Waiting
++        QueueItem(
++          o.getLong("id"),
++          DownloadOption(o.getString("title"), o.getString("url"), o.getBoolean("audio"), o.getInt("height")),
++          if (unfinished) DownloadState.Paused else state,
++          message = if (unfinished) "Paused" else o.getString("message"),
++        )
++      }
++    nextId = (items.value.maxOfOrNull { it.id } ?: 0L) + 1
++  }
++
++  private fun save() {
++    val array = org.json.JSONArray()
++    items.value.forEach {
++      array.put(
++        org.json.JSONObject()
++          .put("id", it.id).put("title", it.option.title).put("url", it.option.pageUrl)
++          .put("audio", it.option.audioOnly).put("height", it.option.maxHeight)
++          .put("state", it.state.name).put("message", it.message),
++      )
++    }
++    store?.edit()?.putString("items", array.toString())?.apply()
++  }
 +
 +  fun add(context: Context, option: DownloadOption) {
++    load(context)
 +    val item = QueueItem(nextId++, option)
 +    items.update { it + item }
++    save()
 +    start(context)
 +  }
 +
@@ -145,15 +208,28 @@ index 0000000..7e8a0a5
 +      )
 +    } else {
 +      remove(item.id)
++      DownloadService.workDir(context, item.id).deleteRecursively()
 +    }
 +  }
 +
++  fun pause(context: Context, item: QueueItem) {
++    ContextCompat.startForegroundService(
++      context,
++      Intent(context, DownloadService::class.java)
++        .setAction(DownloadService.ACTION_PAUSE)
++        .putExtra(DownloadService.EXTRA_ID, item.id),
++    )
++  }
++
 +  fun update(id: Long, change: (QueueItem) -> QueueItem) {
++    val before = items.value.firstOrNull { it.id == id }?.state
 +    items.update { list -> list.map { if (it.id == id) change(it) else it } }
++    if (items.value.firstOrNull { it.id == id }?.state != before) save()
 +  }
 +
 +  fun remove(id: Long) {
 +    items.update { list -> list.filterNot { it.id == id } }
++    save()
 +  }
 +
 +  private fun start(context: Context) {
@@ -163,6 +239,20 @@ index 0000000..7e8a0a5
 +
 +object DownloadSettings {
 +  val folderChoices = listOf("Download/MPVLC", "Movies/MPVLC", "Music/MPVLC")
++
++  fun fileBase(title: String) =
++    title.replace(Regex("[\\\\/:*?\"<>|\\n]"), "_").take(80).trim().ifEmpty { "download" }
++
++  private fun resolve(path: String) =
++    if (path.startsWith("/")) File(path) else File(Environment.getExternalStorageDirectory(), path)
++
++  /** Names of files already saved, so batch downloads can skip them. */
++  fun downloadedNames(context: Context): Set<String> =
++    allFolders(context)
++      .flatMap { it.listFiles()?.toList() ?: emptyList() }
++      .filter { it.isFile && it.extension.lowercase() in setOf("mp4", "m4a", "mkv", "webm", "mp3", "opus") }
++      .map { it.nameWithoutExtension }
++      .toSet()
 +
 +  private fun prefs(context: Context) = context.getSharedPreferences("downloads", Context.MODE_PRIVATE)
 +
@@ -176,23 +266,68 @@ index 0000000..7e8a0a5
 +  fun set(context: Context, key: String, value: String) = prefs(context).edit().putString(key, value).apply()
 +
 +  fun folder(context: Context, audio: Boolean): File {
-+    val base = File(Environment.getExternalStorageDirectory(), if (audio) audioFolder(context) else videoFolder(context))
++    val base = resolve(if (audio) audioFolder(context) else videoFolder(context))
 +    return if (hidden(context)) File(base, ".hidden") else base
 +  }
 +
 +  /** Every place a download may have been saved. */
-+  fun allFolders(): List<File> =
-+    (folderChoices + "Download/VYBE").flatMap {
-+      val base = File(Environment.getExternalStorageDirectory(), it)
++  fun allFolders(context: Context): List<File> =
++    (folderChoices + "Download/VYBE" + videoFolder(context) + audioFolder(context)).distinct().flatMap {
++      val base = resolve(it)
 +      listOf(base, File(base, ".hidden"))
 +    }
++
++  fun flag(context: Context, key: String, initial: Boolean) = prefs(context).getBoolean(key, initial)
++  fun choice(context: Context, key: String, initial: String) = prefs(context).getString(key, null) ?: initial
++
++  fun request(context: Context, option: DownloadOption, work: File): YoutubeDLRequest {
++    val request = YoutubeDLRequest(option.pageUrl)
++    request.addOption("--no-playlist")
++    request.addOption("--no-mtime")
++    request.addOption("--continue")
++    // A pasted link has no title yet, so the engine names that file.
++    val name =
++      if (option.title.startsWith("http")) "%(title).80B" else fileBase(option.title).replace("%", "%%")
++    val suffix = if (choice(context, "name_template", "Title") == "Title") "" else " - %(uploader).40B"
++    request.addOption("-o", "${work.absolutePath}/$name$suffix.%(ext)s")
++    if (option.audioOnly) {
++      request.addOption("-f", "bestaudio/best")
++      request.addOption("-x")
++      val format = choice(context, "audio_format", "m4a")
++      request.addOption("--audio-format", format)
++      val bitrate = choice(context, "bitrate", "Best")
++      request.addOption("--audio-quality", if (bitrate == "Best") "0" else "${bitrate}K")
++    } else {
++      val limit = if (option.maxHeight == 0) "" else "[height<=${option.maxHeight}]"
++      request.addOption("-f", "bv*$limit+ba/b$limit/b")
++      val container = choice(context, "container", "mp4")
++      request.addOption("--merge-output-format", container)
++      request.addOption("--remux-video", container)
++      if (container == "mp4") request.addOption("-S", "vcodec:h264,res,acodec:m4a")
++      val embed = flag(context, "embed_subs", true) && container != "webm"
++      val beside = flag(context, "subtitles", true)
++      if (embed || beside) {
++        request.addOption("--sub-langs", choice(context, "sub_langs", "en.*"))
++        if (flag(context, "auto_subs", true)) request.addOption("--write-auto-subs")
++        if (beside) request.addOption("--write-subs")
++        if (embed) request.addOption("--embed-subs")
++      }
++    }
++    val format = choice(context, "audio_format", "m4a")
++    val takesPicture = if (option.audioOnly) format != "opus" else choice(context, "container", "mp4") != "webm"
++    if (flag(context, "thumbnail", false) && takesPicture) request.addOption("--embed-thumbnail")
++    if (flag(context, "chapters", true)) request.addOption("--embed-chapters")
++    if (flag(context, "metadata", true)) request.addOption("--embed-metadata")
++    if (flag(context, "sponsorblock", false)) request.addOption("--sponsorblock-remove", "sponsor,selfpromo")
++    return request
++  }
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
 new file mode 100644
-index 0000000..a3996b6
+index 0000000..a9867f8
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,181 @@
 +package app.aryan447.mpvium.download
 +
 +import android.app.Notification
@@ -200,13 +335,11 @@ index 0000000..a3996b6
 +import android.app.NotificationManager
 +import android.app.PendingIntent
 +import android.app.Service
++import android.content.Context
++import android.media.MediaScannerConnection
++import com.yausername.youtubedl_android.YoutubeDL
 +import android.content.Intent
 +import android.net.ConnectivityManager
-+import android.media.MediaCodec
-+import android.media.MediaExtractor
-+import android.media.MediaFormat
-+import android.media.MediaMuxer
-+import android.media.MediaScannerConnection
 +import android.os.IBinder
 +import androidx.core.app.NotificationCompat
 +import kotlinx.coroutines.CancellationException
@@ -220,21 +353,14 @@ index 0000000..a3996b6
 +import kotlinx.coroutines.isActive
 +import kotlinx.coroutines.launch
 +import kotlinx.coroutines.withContext
-+import okhttp3.OkHttpClient
-+import okhttp3.Request
 +import java.io.File
-+import java.io.FileOutputStream
 +import java.io.IOException
-+import java.io.OutputStream
-+import java.nio.ByteBuffer
-+import java.util.concurrent.TimeUnit
 +
 +/** Runs one download at a time in the foreground, with a progress notification. */
 +class DownloadService : Service() {
 +  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 +  private var job: Job? = null
 +  private var currentId = 0L
-+  private val client = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
 +  private val manager by lazy { getSystemService(NotificationManager::class.java) }
 +
 +  override fun onBind(intent: Intent?): IBinder? = null
@@ -245,10 +371,21 @@ index 0000000..a3996b6
 +    if (intent?.action == ACTION_CANCEL) {
 +      val id = intent.getLongExtra(EXTRA_ID, currentId)
 +      DownloadQueue.remove(id)
-+      if (id == currentId) job?.cancel()
++      workDir(this, id).deleteRecursively()
++      if (id == currentId) stopCurrent()
++    }
++    if (intent?.action == ACTION_PAUSE) {
++      val id = intent.getLongExtra(EXTRA_ID, currentId)
++      DownloadQueue.update(id) { it.copy(state = DownloadState.Paused, message = "Paused") }
++      if (id == currentId) stopCurrent()
 +    }
 +    if (job == null) startNext()
 +    return START_NOT_STICKY
++  }
++
++  private fun stopCurrent() {
++    job?.cancel()
++    YoutubeDL.getInstance().destroyProcessById(currentId.toString())
 +  }
 +
 +  private fun startNext() {
@@ -269,15 +406,19 @@ index 0000000..a3996b6
 +            ) {
 +              throw IOException("Wi-Fi only is on")
 +            }
-+            download(item.option)
++            download(item)
 +          }
 +          DownloadQueue.update(item.id) { it.copy(state = DownloadState.Saved, percent = 100, message = "Saved") }
 +          finished(item, "Saved")
 +        } catch (e: CancellationException) {
 +          // Removed from the queue by the person; nothing to report.
 +        } catch (e: Exception) {
-+          DownloadQueue.update(item.id) { it.copy(state = DownloadState.Failed, message = e.message ?: "Failed") }
-+          finished(item, "Failed: ${e.message}")
++          // Stopping the engine for pause or cancel also ends up here.
++          if (isActive) {
++            val reason = e.message?.lineSequence()?.lastOrNull { it.isNotBlank() } ?: "Failed"
++            DownloadQueue.update(item.id) { it.copy(state = DownloadState.Failed, message = reason) }
++            finished(item, "Failed: $reason")
++          }
 +        } finally {
 +          job = null
 +          if (scope.isActive) startNext()
@@ -320,149 +461,75 @@ index 0000000..a3996b6
 +  }
 +
 +  private fun progress(text: String, percent: Int) {
-+    DownloadQueue.update(currentId) { it.copy(percent = percent, message = text) }
-+    manager.notify(ID, notification("$text $percent%", percent))
++    DownloadQueue.update(currentId) {
++      if (it.state == DownloadState.Running) it.copy(percent = percent, message = text) else it
++    }
++    manager.notify(ID, notification(text, percent))
 +  }
 +
-+  private suspend fun download(option: DownloadOption) {
-+    val folder = DownloadSettings.folder(this, audio = option.videoUrl == null)
++  private suspend fun download(item: QueueItem) {
++    val option = item.option
++    Engine.init(this)
++    val folder = DownloadSettings.folder(this, option.audioOnly)
 +    if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot create ${folder.name} folder")
-+    val base = option.title.replace(Regex("[\\\\/:*?\"<>|\\n]"), "_").take(80).trim().ifEmpty { "download" }
-+    var name = base
-+    var n = 2
-+    while (File(folder, "$name.${option.extension}").exists()) name = "$base (${n++})"
-+    val target = File(folder, "$name.${option.extension}")
-+    val videoPart = File(cacheDir, "video.part")
-+    val audioPart = File(cacheDir, "audio.part")
-+    try {
-+      val video = option.videoUrl
-+      val audio = option.audioUrl
-+      if (video != null && audio != null) {
-+        fetch(video, videoPart, "Video")
-+        fetch(audio, audioPart, "Audio")
-+        DownloadQueue.update(currentId) { it.copy(message = "Merging…") }
-+        manager.notify(ID, notification("Merging…", 100))
-+        merge(videoPart, audioPart, target)
-+      } else {
-+        fetch(requireNotNull(video ?: audio), videoPart, "Downloading")
-+        videoPart.copyTo(target)
-+      }
-+      (if (DownloadSettings.subtitles(this)) option.subtitles else emptyList()).forEach { (language, url) ->
-+        currentCoroutineContext().ensureActive()
-+        runCatching {
-+          client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-+            if (response.isSuccessful) File(folder, "$name.$language.vtt").writeBytes(response.body.bytes())
-+          }
-+        }
-+      }
-+      MediaScannerConnection.scanFile(this, arrayOf(target.absolutePath), null, null)
-+    } catch (e: Throwable) {
-+      target.delete()
-+      throw e
-+    } finally {
-+      videoPart.delete()
-+      audioPart.delete()
-+    }
-+  }
-+
-+  /** Downloads in ranges, because YouTube slows down single long requests. */
-+  private suspend fun fetch(url: String, file: File, label: String) {
-+    FileOutputStream(file).use { out ->
-+      var position = 0L
-+      var total = -1L
-+      var shown = -1
-+      while (total < 0 || position < total) {
-+        currentCoroutineContext().ensureActive()
-+        val request = Request.Builder().url(url).header("Range", "bytes=$position-${position + CHUNK - 1}").build()
-+        client.newCall(request).execute().use { response ->
-+          if (!response.isSuccessful) throw IOException("Server said ${response.code}")
-+          if (response.code == 206) {
-+            total = response.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
-+              ?: throw IOException("Unknown file size")
-+          } else {
-+            total = response.body.contentLength()
-+          }
-+          val before = position
-+          position += copy(response.body.byteStream(), out)
-+          if (position == before) throw IOException("Connection ended early")
-+          if (response.code != 206) total = position
-+        }
-+        val percent = (position * 100 / total.coerceAtLeast(1)).toInt().coerceIn(0, 100)
-+        if (percent != shown) {
-+          shown = percent
-+          progress(label, percent)
-+        }
++    // Work in private storage so a paused download can continue where it stopped.
++    val work = workDir(this, item.id).apply { mkdirs() }
++    val request = DownloadSettings.request(this, option, work)
++    var shown = -1
++    YoutubeDL.getInstance().execute(request, item.id.toString()) { done, eta, _ ->
++      val percent = done.toInt().coerceIn(0, 100)
++      if (percent != shown) {
++        shown = percent
++        progress(if (eta > 0) "$percent% · ${eta}s left" else "Working…", percent)
 +      }
 +    }
-+  }
-+
-+  private suspend fun copy(input: java.io.InputStream, output: OutputStream): Long {
-+    val buffer = ByteArray(64 * 1024)
-+    var copied = 0L
-+    while (true) {
-+      currentCoroutineContext().ensureActive()
-+      val read = input.read(buffer)
-+      if (read < 0) return copied
-+      output.write(buffer, 0, read)
-+      copied += read
-+    }
-+  }
-+
-+  /** Puts the video and audio tracks into one MP4 without re-encoding. */
-+  private suspend fun merge(video: File, audio: File, target: File) {
-+    val muxer = MediaMuxer(target.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-+    val sources = mutableListOf<MediaExtractor>()
-+    try {
-+      val tracks =
-+        listOf(video to "video/", audio to "audio/").map { (file, type) ->
-+          val extractor = MediaExtractor().also { sources += it }
-+          extractor.setDataSource(file.absolutePath)
-+          val index =
-+            (0 until extractor.trackCount).firstOrNull {
-+              extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(type) == true
-+            } ?: throw IOException("Missing $type track")
-+          extractor.selectTrack(index)
-+          extractor to muxer.addTrack(extractor.getTrackFormat(index))
-+        }
-+      muxer.start()
-+      val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
-+      val info = MediaCodec.BufferInfo()
-+      tracks.forEach { (extractor, track) ->
-+        while (true) {
-+          currentCoroutineContext().ensureActive()
-+          val size = extractor.readSampleData(buffer, 0)
-+          if (size < 0) break
-+          val flags =
-+            if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-+          info.set(0, size, extractor.sampleTime, flags)
-+          muxer.writeSampleData(track, buffer, info)
-+          extractor.advance()
-+        }
++    currentCoroutineContext().ensureActive()
++    val made = work.listFiles()?.filter { it.isFile && it.extension !in setOf("part", "ytdl") }.orEmpty()
++    if (made.isEmpty()) throw IOException("Nothing was downloaded")
++    val saved =
++      made.map { file ->
++        var target = File(folder, file.name)
++        var n = 2
++        while (target.exists()) target = File(folder, "${file.nameWithoutExtension} (${n++}).${file.extension}")
++        file.copyTo(target)
++        target.absolutePath
 +      }
-+      muxer.stop()
-+    } finally {
-+      sources.forEach { it.release() }
-+      muxer.release()
-+    }
++    work.deleteRecursively()
++    MediaScannerConnection.scanFile(this, saved.toTypedArray(), null, null)
 +  }
 +
 +  companion object {
 +    private const val CHANNEL = "downloads"
 +    private const val ID = 4201
-+    private const val CHUNK = 8L * 1024 * 1024
 +    const val ACTION_CANCEL = "app.aryan447.mpvium.download.CANCEL"
 +
 +    const val EXTRA_ID = "id"
++    const val ACTION_PAUSE = "app.aryan447.mpvium.download.PAUSE"
++
++    fun workDir(context: Context, id: Long) = File(context.cacheDir, "downloads/$id")
 +  }
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
 new file mode 100644
-index 0000000..cb6085c
+index 0000000..01da315
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,276 @@
 +package app.aryan447.mpvium.download
 +
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.Dispatchers
++import com.yausername.youtubedl_android.YoutubeDL
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.material3.Surface
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.clickable
++import androidx.activity.result.contract.ActivityResultContracts
++import androidx.activity.compose.rememberLauncherForActivityResult
++import android.widget.Toast
++import android.provider.DocumentsContract
 +import android.content.ClipData
 +import android.content.ClipboardManager
 +import android.content.Intent
@@ -545,20 +612,57 @@ index 0000000..cb6085c
 +  }
 +}
 +
++/** A tappable row that opens the system folder chooser. */
 +@Composable
-+private fun FolderChoice(title: String, key: String, initial: String) {
++internal fun FolderChoice(title: String, key: String, initial: String) {
 +  val context = LocalContext.current
 +  var selected by remember { mutableStateOf(initial) }
-+  Text(title, style = MaterialTheme.typography.titleSmall)
-+  Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+    DownloadSettings.folderChoices.forEach { folder ->
-+      FilterChip(
-+        selected = selected == folder,
-+        onClick = {
++  val picker =
++    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
++      if (uri != null) {
++        val id = DocumentsContract.getTreeDocumentId(uri)
++        val volume = id.substringBefore(':')
++        val path = id.substringAfter(':', "")
++        val folder =
++          when {
++            volume == "primary" -> "/storage/emulated/0/$path"
++            volume == "home" -> "/storage/emulated/0/Documents/$path"
++            else -> "/storage/$volume/$path"
++          }.trimEnd('/')
++        if (File(folder).isDirectory) {
 +          selected = folder
 +          DownloadSettings.set(context, key, folder)
++        } else {
++          Toast.makeText(context, "Choose a folder on phone storage or SD card", Toast.LENGTH_LONG).show()
++        }
++      }
++    }
++  Surface(
++    modifier = Modifier.fillMaxWidth().clickable { picker.launch(null) },
++    shape = RoundedCornerShape(18.dp),
++    color = MaterialTheme.colorScheme.surfaceContainer,
++  ) {
++    Column(Modifier.padding(14.dp)) {
++      Text(title, style = MaterialTheme.typography.titleSmall)
++      Text(selected, style = MaterialTheme.typography.bodySmall)
++    }
++  }
++}
++
++@Composable
++private fun Choice(title: String, key: String, initial: String, values: List<String>) {
++  val context = LocalContext.current
++  var selected by remember { mutableStateOf(DownloadSettings.choice(context, key, initial)) }
++  Text(title, style = MaterialTheme.typography.titleSmall)
++  Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++    values.forEach { value ->
++      FilterChip(
++        selected = selected == value,
++        onClick = {
++          selected = value
++          DownloadSettings.set(context, key, value)
 +        },
-+        label = { Text(folder) },
++        label = { Text(value) },
 +      )
 +    }
 +  }
@@ -572,7 +676,18 @@ index 0000000..cb6085c
 +    Page("Downloads") {
 +      Toggle("Wi-Fi only", "wifi_only", DownloadSettings.wifiOnly(context))
 +      Toggle("Hide new downloads from gallery apps", "hidden", DownloadSettings.hidden(context))
-+      Toggle("Save subtitle files with videos", "subtitles", DownloadSettings.subtitles(context))
++      Toggle("Save subtitle files beside videos", "subtitles", DownloadSettings.subtitles(context))
++      Toggle("Embed subtitles in videos", "embed_subs", DownloadSettings.flag(context, "embed_subs", true))
++      Toggle("Include auto-generated subtitles", "auto_subs", DownloadSettings.flag(context, "auto_subs", true))
++      Choice("Subtitle language", "sub_langs", "en.*", listOf("en.*", "bn.*", "hi.*", "all"))
++      Choice("Video container", "container", "mp4", listOf("mp4", "mkv", "webm"))
++      Choice("Audio format", "audio_format", "m4a", listOf("m4a", "mp3", "opus"))
++      Choice("Audio bitrate (kbps)", "bitrate", "Best", listOf("Best", "320", "256", "192", "128", "64"))
++      Choice("File name", "name_template", "Title", listOf("Title", "Title - uploader"))
++      Toggle("Embed thumbnail", "thumbnail", DownloadSettings.flag(context, "thumbnail", false))
++      Toggle("Embed chapters", "chapters", DownloadSettings.flag(context, "chapters", true))
++      Toggle("Embed details (title, artist)", "metadata", DownloadSettings.flag(context, "metadata", true))
++      Toggle("Remove sponsor segments (SponsorBlock)", "sponsorblock", DownloadSettings.flag(context, "sponsorblock", false))
 +      FolderChoice("Video folder", "video_folder", DownloadSettings.videoFolder(context))
 +      FolderChoice("Audio folder", "audio_folder", DownloadSettings.audioFolder(context))
 +    }
@@ -587,15 +702,15 @@ index 0000000..cb6085c
 +    val queue by DownloadQueue.items.collectAsState()
 +    val busy = queue.any { it.state == DownloadState.Running }
 +    var version by remember { mutableStateOf(0) }
-+    val parts = remember(version) { listOf(File(context.cacheDir, "video.part"), File(context.cacheDir, "audio.part")) }
-+    val size = remember(version) { parts.sumOf { it.length() } }
++    val work = File(context.cacheDir, "downloads")
++    val size = remember(version) { work.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
 +    Page("Temporary files") {
 +      Text("${size / 1_048_576} MB of unfinished download pieces", style = MaterialTheme.typography.titleMedium)
-+      Text("Your finished downloads are never removed here.")
++      Text("Paused downloads start over after clearing. Finished files are never removed.")
 +      Button(
 +        enabled = !busy && size > 0,
 +        onClick = {
-+          parts.forEach { it.delete() }
++          work.deleteRecursively()
 +          version++
 +        },
 +      ) { Text(if (busy) "Download running" else "Clear") }
@@ -608,11 +723,25 @@ index 0000000..cb6085c
 +  @Composable
 +  override fun Content() {
 +    val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++    var engine by remember { mutableStateOf("Checking…") }
++    var updating by remember { mutableStateOf(false) }
++    var result by remember { mutableStateOf("") }
++    LaunchedEffect(Unit) {
++      engine =
++        withContext(Dispatchers.IO) {
++          runCatching {
++            Engine.init(context)
++            YoutubeDL.getInstance().versionName(context) ?: "Built in"
++          }.getOrDefault("Unavailable")
++        }
++    }
 +    val details =
 +      listOf(
 +        "Version" to BuildConfig.VERSION_NAME,
-+        "Link reader" to "NewPipe Extractor 0.27.1",
-+        "Merger" to "Android MediaMuxer",
++        "Search" to "NewPipe Extractor 0.27.1",
++        "yt-dlp" to engine,
++        "Runtimes" to "Python and FFmpeg (youtubedl-android 0.18.1)",
 +        "Model" to "${Build.MANUFACTURER} ${Build.MODEL}",
 +        "Android" to "${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}",
 +        "Architecture" to Build.SUPPORTED_ABIS.joinToString(),
@@ -627,8 +756,30 @@ index 0000000..cb6085c
 +          Text(value)
 +        }
 +      }
-+      Text("Components are updated by installing a new build.")
++      Button(
++        enabled = !updating,
++        modifier = Modifier.fillMaxWidth(),
++        onClick = {
++          updating = true
++          result = ""
++          scope.launch {
++            result =
++              withContext(Dispatchers.IO) {
++                runCatching {
++                  Engine.init(context)
++                  YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
++                  engine = YoutubeDL.getInstance().versionName(context) ?: "Built in"
++                  "yt-dlp is up to date"
++                }.getOrElse { "Update failed: ${it.message}" }
++              }
++            updating = false
++          }
++        },
++      ) { Text(if (updating) "Updating…" else "Update yt-dlp") }
++      if (result.isNotEmpty()) Text(result)
 +      Button(onClick = { open("/actions") }, modifier = Modifier.fillMaxWidth()) { Text("Builds") }
++      OutlinedButton(onClick = { open("/releases") }, modifier = Modifier.fillMaxWidth()) { Text("Releases") }
++      OutlinedButton(onClick = { open("/issues") }, modifier = Modifier.fillMaxWidth()) { Text("Report a problem") }
 +      OutlinedButton(onClick = { open("/commits") }, modifier = Modifier.fillMaxWidth()) { Text("Changelog") }
 +      OutlinedButton(
 +        modifier = Modifier.fillMaxWidth(),
@@ -642,16 +793,34 @@ index 0000000..cb6085c
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
 new file mode 100644
-index 0000000..5420aab
+index 0000000..bf287ee
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,319 @@
 +package app.aryan447.mpvium.download
 +
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.Dispatchers
++import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.graphics.asImageBitmap
++import androidx.compose.ui.graphics.ImageBitmap
++import androidx.compose.ui.Alignment
++import androidx.compose.runtime.produceState
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.Icon
++import androidx.compose.material.icons.filled.Search
++import androidx.compose.material.icons.filled.Download
++import androidx.compose.material.icons.filled.ContentPaste
++import androidx.compose.material.icons.filled.Close
++import androidx.compose.material.icons.Icons
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.background
++import androidx.compose.foundation.Image
++import android.graphics.BitmapFactory
 +import android.Manifest
-+import android.content.Context
-+import android.content.Intent
-+import android.net.Uri
++import android.content.ClipboardManager
 +import android.os.Build
 +import androidx.activity.compose.rememberLauncherForActivityResult
 +import androidx.activity.result.contract.ActivityResultContracts
@@ -682,6 +851,7 @@ index 0000000..5420aab
 +import androidx.compose.material3.Text
 +import androidx.compose.material3.TextButton
 +import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
 +import androidx.compose.runtime.collectAsState
 +import androidx.compose.runtime.getValue
 +import androidx.compose.runtime.mutableStateOf
@@ -694,11 +864,10 @@ index 0000000..5420aab
 +import androidx.compose.ui.text.input.ImeAction
 +import androidx.compose.ui.unit.dp
 +import app.aryan447.mpvium.ui.browser.LocalNavigationBarHeight
-+import app.aryan447.mpvium.ui.player.PlayerActivity
 +import app.aryan447.mpvium.utils.media.YouTubeExtractor
 +import app.aryan447.mpvium.utils.media.YouTubePlaylistEntry
 +import kotlinx.coroutines.launch
-+import java.io.File
++import java.net.URL
 +
 +@Composable
 +private fun TabList(title: String, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
@@ -724,62 +893,93 @@ index 0000000..5420aab
 +  }
 +}
 +
-+/** Search bar: paste a video or playlist link, or type words to search. */
++/** A small remote picture, loaded without an image library. */
++@Composable
++private fun Thumbnail(url: String?) {
++  val image by produceState<ImageBitmap?>(null, url) {
++    value =
++      if (url == null) {
++        null
++      } else {
++        withContext(Dispatchers.IO) {
++          runCatching {
++            URL(url).openStream().use { stream ->
++              BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 2 })
++                ?.asImageBitmap()
++            }
++          }.getOrNull()
++        }
++      }
++  }
++  Box(Modifier.width(112.dp).height(63.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
++    image?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
++  }
++}
++
++private fun length(seconds: Long) =
++  if (seconds <= 0) "" else if (seconds >= 3600) {
++    "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
++  } else {
++    "%d:%02d".format(seconds / 60, seconds % 60)
++  }
++
++private val QUALITIES = listOf(0, 2160, 1440, 1080, 720, 480, 360)
++
++/** Search bar, results, and batch download with one choice of video or audio. */
 +@Composable
 +fun HomeTab() {
 +  val context = LocalContext.current
++  val clipboard = context.getSystemService(ClipboardManager::class.java)
 +  val scope = rememberCoroutineScope()
++  val queue by DownloadQueue.items.collectAsState()
 +  var input by rememberSaveable { mutableStateOf("") }
 +  var loading by remember { mutableStateOf(false) }
 +  var message by remember { mutableStateOf("") }
 +  var results by remember { mutableStateOf(emptyList<YouTubePlaylistEntry>()) }
-+  var options by remember { mutableStateOf(emptyList<DownloadOption>()) }
++  var audioOnly by rememberSaveable { mutableStateOf(false) }
++  var height by rememberSaveable { mutableStateOf(1080) }
++  var showSkipped by remember { mutableStateOf(false) }
 +  val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-+
-+  fun openVideo(url: String) {
-+    loading = true
-+    message = ""
-+    scope.launch {
-+      YouTubeExtractor.downloadOptions(url)
-+        .onSuccess {
-+          options = it
-+          if (it.isEmpty()) message = "No downloadable MP4 or M4A found"
-+        }
-+        .onFailure { message = "Could not read the link: ${it.message}" }
-+      loading = false
++  LaunchedEffect(Unit) { DownloadQueue.load(context) }
++  val saved = remember(results, queue) { DownloadSettings.downloadedNames(context) }
++  val queued = queue.filter { it.state != DownloadState.Failed }.mapNotNull { it.option.pageUrl }.toSet()
++  val (done, fresh) =
++    results.partition { entry ->
++      val base = DownloadSettings.fileBase(entry.title)
++      saved.any { it == base || it.startsWith("$base - ") }
 +    }
-+  }
++  val waiting = fresh.filter { it.url !in queued }
 +
 +  fun submit() {
 +    val text = input.trim()
 +    if (text.isEmpty() || loading) return
-+    options = emptyList()
 +    results = emptyList()
 +    message = ""
-+    if (YouTubeExtractor.isPlaylistOnlyUrl(text)) {
-+      loading = true
-+      scope.launch {
-+        runCatching {
-+          YouTubeExtractor.playlistPages(text).collect { page -> results = results + page.entries }
-+        }.onFailure { message = "Could not read the playlist: ${it.message}" }
-+        loading = false
-+      }
-+    } else if (YouTubeExtractor.isYouTubeUrl(text)) {
-+      openVideo(text)
-+    } else if (text.startsWith("http")) {
-+      message = "Only YouTube links work in this version"
-+    } else {
-+      loading = true
-+      scope.launch {
-+        YouTubeExtractor.search(text)
-+          .onSuccess {
-+            results = it
-+            if (it.isEmpty()) message = "Nothing found"
-+          }
-+          .onFailure { message = "Search failed: ${it.message}" }
-+        loading = false
-+      }
++    loading = true
++    scope.launch {
++      runCatching {
++        when {
++          YouTubeExtractor.isPlaylistOnlyUrl(text) ->
++            YouTubeExtractor.playlistPages(text).collect { page -> results = results + page.entries }
++          // Single links, YouTube or any other site, go straight to the engine.
++          text.startsWith("http") -> results = listOf(YouTubePlaylistEntry(url = text, title = text))
++          else -> results = YouTubeExtractor.search(text).getOrThrow()
++        }
++        if (results.isEmpty()) message = "Nothing found"
++      }.onFailure { message = "Could not load: ${it.message}" }
++      loading = false
 +    }
++  }
++
++  fun download(entries: List<YouTubePlaylistEntry>) {
++    if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
++    entries.forEach {
++      DownloadQueue.add(
++        context,
++        DownloadOption(it.title, it.url, audioOnly, height),
++      )
++    }
++    message = "${entries.size} added to Queue"
 +  }
 +
 +  TabList("Home") {
@@ -787,67 +987,86 @@ index 0000000..5420aab
 +      OutlinedTextField(
 +        value = input,
 +        onValueChange = { input = it },
-+        placeholder = { Text("Search or paste a link") },
++        placeholder = { Text("Search or insert URL") },
 +        singleLine = true,
 +        shape = RoundedCornerShape(28.dp),
++        leadingIcon = { IconButton(onClick = { submit() }) { Icon(Icons.Filled.Search, "Search") } },
++        trailingIcon = {
++          IconButton(
++            onClick = {
++              if (input.isEmpty()) {
++                input = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
++                submit()
++              } else {
++                input = ""
++                results = emptyList()
++                message = ""
++              }
++            },
++          ) {
++            if (input.isEmpty()) Icon(Icons.Filled.ContentPaste, "Paste") else Icon(Icons.Filled.Close, "Clear")
++          }
++        },
 +        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
 +        keyboardActions = KeyboardActions(onSearch = { submit() }),
 +        modifier = Modifier.fillMaxWidth(),
 +      )
 +    }
-+    item { Button(onClick = { submit() }, modifier = Modifier.fillMaxWidth()) { Text("Search") } }
-+    if (loading) item { CircularProgressIndicator() }
-+    if (message.isNotEmpty()) item { Text(message) }
-+    if (options.isNotEmpty()) {
-+      item { Card { Text(options.first().title, style = MaterialTheme.typography.titleMedium) } }
-+      items(options) { option ->
-+        OutlinedButton(
-+          modifier = Modifier.fillMaxWidth(),
-+          onClick = {
-+            if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-+            DownloadQueue.add(context, option)
-+            options = emptyList()
-+            message = "Added to Queue"
-+          },
-+        ) { Text(option.label) }
-+      }
-+      item { TextButton(onClick = { options = emptyList() }) { Text("Back") } }
-+    } else {
-+      items(results) { entry ->
-+        Card(onClick = { if (!loading) openVideo(entry.url) }) {
-+          Text(entry.title, style = MaterialTheme.typography.titleSmall)
-+          Text(entry.uploader.orEmpty(), style = MaterialTheme.typography.bodySmall)
++    item {
++      Card {
++        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++          FilterChip(selected = !audioOnly, onClick = { audioOnly = false }, label = { Text("Video") })
++          FilterChip(selected = audioOnly, onClick = { audioOnly = true }, label = { Text("Audio") })
++          if (!audioOnly) {
++            QUALITIES.forEach { q ->
++              FilterChip(selected = height == q, onClick = { height = q }, label = { Text(if (q == 0) "Best" else "${q}p") })
++            }
++          }
++        }
++        if (audioOnly) {
++          FolderChoice("Save audio to", "audio_folder", DownloadSettings.audioFolder(context))
++        } else {
++          FolderChoice("Save video to", "video_folder", DownloadSettings.videoFolder(context))
 +        }
 +      }
 +    }
-+  }
-+}
-+
-+private val MEDIA = setOf("mp4", "m4a", "mkv", "webm", "mp3")
-+
-+private fun play(context: Context, file: File) {
-+  context.startActivity(
-+    Intent(context, PlayerActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.fromFile(file)),
-+  )
-+}
-+
-+/** Everything that has been downloaded, newest first. */
-+@Composable
-+fun GalleryTab() {
-+  val context = LocalContext.current
-+  val files =
-+    remember {
-+      DownloadSettings.allFolders()
-+        .flatMap { it.listFiles()?.toList() ?: emptyList() }
-+        .filter { it.isFile && it.extension.lowercase() in MEDIA }
-+        .sortedByDescending { it.lastModified() }
-+    }
-+  TabList("Gallery") {
-+    if (files.isEmpty()) item { Text("No downloads yet") }
-+    items(files) { file ->
-+      Card(onClick = { play(context, file) }) {
-+        Text(file.nameWithoutExtension, style = MaterialTheme.typography.titleSmall)
-+        Text("${file.extension.uppercase()} · ${file.length() / 1_048_576} MB", style = MaterialTheme.typography.bodySmall)
++    if (loading) item { CircularProgressIndicator() }
++    if (message.isNotEmpty()) item { Text(message) }
++    if (results.isNotEmpty()) {
++      item {
++        Row(verticalAlignment = Alignment.CenterVertically) {
++          Text("${results.size} links", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
++          Button(enabled = waiting.isNotEmpty() && !loading, onClick = { download(waiting) }) {
++            Text("Download all (${waiting.size})")
++          }
++        }
++      }
++      if (done.isNotEmpty()) {
++        item {
++          Card {
++            Row(verticalAlignment = Alignment.CenterVertically) {
++              Text("${done.size} already downloaded, skipped", Modifier.weight(1f))
++              TextButton(onClick = { showSkipped = !showSkipped }) { Text(if (showSkipped) "Hide" else "Show") }
++            }
++          }
++        }
++      }
++      items(if (showSkipped) results else fresh) { entry ->
++        Card {
++          Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
++            Thumbnail(entry.thumbnailUrl)
++            Column(Modifier.weight(1f)) {
++              Text(entry.title, maxLines = 2, style = MaterialTheme.typography.titleSmall)
++              Text(
++                listOf(entry.uploader.orEmpty(), length(entry.durationSeconds)).filter { it.isNotEmpty() }.joinToString(" · "),
++                style = MaterialTheme.typography.bodySmall,
++              )
++            }
++            IconButton(enabled = entry.url !in queued, onClick = { download(listOf(entry)) }) {
++              Icon(Icons.Filled.Download, "Download")
++            }
++          }
++        }
 +      }
 +    }
 +  }
@@ -858,6 +1077,7 @@ index 0000000..5420aab
 +  val context = LocalContext.current
 +  val items by DownloadQueue.items.collectAsState()
 +  var shown by rememberSaveable { mutableStateOf(DownloadState.Running) }
++  LaunchedEffect(Unit) { DownloadQueue.load(context) }
 +  TabList("Queue") {
 +    item {
 +      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -880,8 +1100,13 @@ index 0000000..5420aab
 +          LinearProgressIndicator(progress = { item.percent / 100f }, modifier = Modifier.fillMaxWidth())
 +        }
 +        Row {
-+          if (item.state == DownloadState.Failed) {
-+            TextButton(onClick = { DownloadQueue.retry(context, item.id) }) { Text("Retry") }
++          if (item.state == DownloadState.Failed || item.state == DownloadState.Paused) {
++            TextButton(onClick = { DownloadQueue.retry(context, item.id) }) {
++              Text(if (item.state == DownloadState.Paused) "Resume" else "Retry")
++            }
++          }
++          if (item.state == DownloadState.Running || item.state == DownloadState.Waiting) {
++            TextButton(onClick = { DownloadQueue.pause(context, item) }) { Text("Pause") }
 +          }
 +          TextButton(onClick = { DownloadQueue.cancel(context, item) }) {
 +            Text(if (item.state == DownloadState.Saved) "Clear" else "Cancel")
@@ -889,6 +1114,30 @@ index 0000000..5420aab
 +        }
 +      }
 +    }
++  }
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/download/Engine.kt b/app/src/main/java/app/aryan447/mpvium/download/Engine.kt
+new file mode 100644
+index 0000000..2859ea2
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/download/Engine.kt
+@@ -0,0 +1,18 @@
++package app.aryan447.mpvium.download
++
++import android.content.Context
++import com.yausername.ffmpeg.FFmpeg
++import com.yausername.youtubedl_android.YoutubeDL
++
++/** Unpacks yt-dlp and FFmpeg the first time they are needed. Call off the main thread. */
++object Engine {
++  private var ready = false
++
++  @Synchronized
++  fun init(context: Context) {
++    if (ready) return
++    YoutubeDL.getInstance().init(context.applicationContext)
++    FFmpeg.getInstance().init(context.applicationContext)
++    ready = true
 +  }
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt
@@ -1255,7 +1504,7 @@ index 467d404..87406cb 100644
    }
  }
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt
-index dfad6a4..9c06bf3 100644
+index dfad6a4..a827e42 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt
 @@ -79,14 +79,12 @@ import androidx.compose.ui.semantics.Role
@@ -1346,7 +1595,7 @@ index dfad6a4..9c06bf3 100644
 -                4 -> MoreLibraryScreen.Content()
 -                5 -> PlaylistScreen.Content()
 +                0 -> app.aryan447.mpvium.download.HomeTab()
-+                1 -> app.aryan447.mpvium.download.GalleryTab()
++                1 -> AudioScreen.Content()
 +                2 -> app.aryan447.mpvium.download.QueueTab()
                  6 -> AudioScreen.Content()
 -                else -> TitlesScreen().Content()
@@ -1402,30 +1651,31 @@ index dfad6a4..9c06bf3 100644
        labelMode = BottomNavLabels.Always,
        pillNavigationBar = false,
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt
-index 84a9b8d..de26b67 100644
+index 84a9b8d..6c57b4e 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt
-@@ -1,5 +1,7 @@
+@@ -1,5 +1,8 @@
  package app.aryan447.mpvium.ui.browser
  
++import androidx.compose.material.icons.filled.MusicNote
 +import androidx.compose.material.icons.filled.Schedule
 +import androidx.compose.material.icons.filled.Image
  import androidx.annotation.StringRes
  import androidx.compose.material.icons.Icons
  import androidx.compose.material.icons.filled.Audiotrack
-@@ -37,9 +39,9 @@ enum class MainTab(
+@@ -37,9 +40,9 @@ enum class MainTab(
    @StringRes val labelRes: Int,
  ) {
    HOME("HOME", 0, Icons.Filled.Home, R.string.nav_home),
 -  TITLES("TITLES", 1, Icons.Filled.Movie, R.string.nav_titles),
-+  TITLES("TITLES", 1, Icons.Filled.Image, R.string.nav_gallery),
++  TITLES("TITLES", 1, Icons.Filled.MusicNote, R.string.nav_audio),
    SHOWS("SHOWS", 1, Icons.Filled.Tv, R.string.nav_shows),
 -  MOVIES("MOVIES", 2, Icons.Filled.Movie, R.string.nav_movies),
 +  MOVIES("MOVIES", 2, Icons.Filled.Schedule, R.string.nav_queue),
    FOLDERS("FOLDERS", 3, Icons.Filled.Folder, R.string.nav_folders),
    LIBRARY("LIBRARY", 4, Icons.Filled.VideoLibrary, R.string.nav_library),
    PLAYLISTS("PLAYLISTS", 5, Icons.Filled.Subscriptions, R.string.nav_playlists),
-@@ -74,17 +76,7 @@ enum class MainTab(
+@@ -74,17 +77,7 @@ enum class MainTab(
        else -> null
      }
  
@@ -2977,15 +3227,13 @@ index f875c76..7d01d28 100644
      if (subtitles.isNotEmpty()) {
        withContext(Dispatchers.Main) {
 diff --git a/app/src/main/java/app/aryan447/mpvium/utils/media/YouTubeExtractor.kt b/app/src/main/java/app/aryan447/mpvium/utils/media/YouTubeExtractor.kt
-index 19035a0..f847ac0 100644
+index 19035a0..0f67a2a 100644
 --- a/app/src/main/java/app/aryan447/mpvium/utils/media/YouTubeExtractor.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/utils/media/YouTubeExtractor.kt
-@@ -151,4 +151,8 @@ object YouTubeExtractor {
+@@ -151,4 +151,6 @@ object YouTubeExtractor {
     */
    fun playlistPages(url: String, maxItems: Int = DEFAULT_PLAYLIST_LIMIT): Flow<YouTubePlaylistPage> =
      YouTubeStreamResolver.playlistPages(url, maxItems)
-+
-+  suspend fun downloadOptions(url: String) = runCatching { YouTubeStreamResolver.downloadOptions(url) }
 +
 +  suspend fun search(query: String) = runCatching { YouTubeStreamResolver.search(query) }
  }
@@ -3727,78 +3975,25 @@ index 0000000..342b912
 +  <string name="pref_software_summary">Version, components and builds</string>
 +</resources>
 diff --git a/app/src/playstore/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt b/app/src/playstore/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
-index 57df53a..2cd06a5 100644
+index 57df53a..38a1dc7 100644
 --- a/app/src/playstore/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
 +++ b/app/src/playstore/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
-@@ -15,4 +15,10 @@ internal object YouTubeStreamResolver {
+@@ -15,4 +15,7 @@ internal object YouTubeStreamResolver {
  
    @Suppress("UNUSED_PARAMETER")
    fun playlistPages(url: String, maxItems: Int): Flow<YouTubePlaylistPage> = emptyFlow()
-+
-+  suspend fun downloadOptions(url: String): List<app.aryan447.mpvium.download.DownloadOption> =
-+    throw UnsupportedOperationException("Downloads are not available in this build")
 +
 +  suspend fun search(query: String): List<YouTubePlaylistEntry> =
 +    throw UnsupportedOperationException("Search is not available in this build")
  }
 diff --git a/app/src/standard/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt b/app/src/standard/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
-index 5268c0a..6830d0d 100644
+index 5268c0a..a4d3e3c 100644
 --- a/app/src/standard/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
 +++ b/app/src/standard/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
-@@ -71,6 +71,64 @@ internal object YouTubeStreamResolver {
+@@ -71,6 +71,14 @@ internal object YouTubeStreamResolver {
      }
    }
  
-+  suspend fun downloadOptions(url: String): List<app.aryan447.mpvium.download.DownloadOption> =
-+    withContext(Dispatchers.IO) {
-+      ensureInitialized()
-+      val extractor = ServiceList.YouTube.getStreamExtractor(url.trim())
-+      extractor.fetchPage()
-+      val title = extractor.name
-+      val subtitles =
-+        runCatching {
-+          extractor.getSubtitles(org.schabi.newpipe.extractor.MediaFormat.VTT)
-+            .filter { it.isUrl }
-+            .sortedBy { it.isAutoGenerated }
-+            .distinctBy { it.languageTag }
-+            .filter { it.languageTag.startsWith("en") || !it.isAutoGenerated }
-+            .map { it.languageTag to it.content }
-+        }.getOrDefault(emptyList())
-+      val audio =
-+        extractor.audioStreams
-+          .filter { it.isUrl && it.format == org.schabi.newpipe.extractor.MediaFormat.M4A }
-+          .maxByOrNull { it.averageBitrate }
-+      val merged =
-+        if (audio == null) {
-+          emptyList()
-+        } else {
-+          extractor.videoOnlyStreams
-+            .filter {
-+              it.isUrl && it.format == org.schabi.newpipe.extractor.MediaFormat.MPEG_4 &&
-+                it.codec?.startsWith("avc") == true && it.height in 1..1080
-+            }
-+            .sortedByDescending { it.height }
-+            .distinctBy { it.height }
-+            .map {
-+              app.aryan447.mpvium.download.DownloadOption(
-+                "Video ${it.height}p", title, it.content, audio.content, "mp4", subtitles,
-+              )
-+            }
-+        }
-+      val single =
-+        extractor.videoStreams
-+          .filter { it.isUrl && it.format == org.schabi.newpipe.extractor.MediaFormat.MPEG_4 }
-+          .maxByOrNull { it.height }
-+          ?.let {
-+            app.aryan447.mpvium.download.DownloadOption(
-+              "Video ${it.height}p (no merge)", title, it.content, null, "mp4", subtitles,
-+            )
-+          }
-+      val audioOnly =
-+        audio?.let { app.aryan447.mpvium.download.DownloadOption("Audio only (M4A)", title, null, it.content, "m4a") }
-+      merged + listOfNotNull(single, audioOnly)
-+    }
-+
 +  suspend fun search(query: String): List<YouTubePlaylistEntry> =
 +    withContext(Dispatchers.IO) {
 +      ensureInitialized()

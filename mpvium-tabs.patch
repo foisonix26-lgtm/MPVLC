@@ -11,6 +11,30 @@ index a8bfc2e..4a1cc95 100644
  
      vectorDrawables {
        useSupportLibrary = true
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index c852a50..a01dda1 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -21,6 +21,7 @@
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+ 
+     <uses-feature
+@@ -311,6 +312,11 @@
+             </intent-filter>
+         </activity>
+ 
++        <service
++            android:name=".download.DownloadService"
++            android:exported="false"
++            android:foregroundServiceType="dataSync" />
++
+         <service
+             android:name=".ui.player.MediaPlaybackService"
+             android:enabled="true"
 diff --git a/app/src/main/java/app/aryan447/mpvium/MainActivity.kt b/app/src/main/java/app/aryan447/mpvium/MainActivity.kt
 index 72bff29..b04d5d0 100644
 --- a/app/src/main/java/app/aryan447/mpvium/MainActivity.kt
@@ -32,6 +56,401 @@ index 72bff29..b04d5d0 100644
        val systemBarStyle = SystemBarStyle.auto(
          lightScrim = if (isGlass) Color.Transparent.toArgb() else Color.White.toArgb(),
          darkScrim = Color.Transparent.toArgb(),
+diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadOption.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadOption.kt
+new file mode 100644
+index 0000000..dfd5299
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadOption.kt
+@@ -0,0 +1,11 @@
++package app.aryan447.mpvium.download
++
++/** One choice offered for a link. With both URLs set, the two streams are merged into one MP4. */
++data class DownloadOption(
++  val label: String,
++  val title: String,
++  val videoUrl: String?,
++  val audioUrl: String?,
++  val extension: String,
++  val subtitles: List<Pair<String, String>> = emptyList(),
++)
+diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadScreen.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadScreen.kt
+new file mode 100644
+index 0000000..db02b55
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadScreen.kt
+@@ -0,0 +1,121 @@
++package app.aryan447.mpvium.download
++
++import android.Manifest
++import android.content.Intent
++import android.os.Build
++import androidx.activity.compose.rememberLauncherForActivityResult
++import androidx.activity.result.contract.ActivityResultContracts
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.automirrored.filled.ArrowBack
++import androidx.compose.material3.Button
++import androidx.compose.material3.CircularProgressIndicator
++import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.material3.TopAppBar
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.unit.dp
++import androidx.core.content.ContextCompat
++import app.aryan447.mpvium.presentation.Screen
++import app.aryan447.mpvium.ui.utils.LocalBackStack
++import app.aryan447.mpvium.utils.media.YouTubeExtractor
++import kotlinx.coroutines.launch
++import kotlinx.serialization.Serializable
++
++@Serializable
++object DownloadScreen : Screen {
++  @OptIn(ExperimentalMaterial3Api::class)
++  @Composable
++  override fun Content() {
++    val backstack = LocalBackStack.current
++    val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++    var link by rememberSaveable { mutableStateOf("") }
++    var loading by remember { mutableStateOf(false) }
++    var error by remember { mutableStateOf("") }
++    var options by remember { mutableStateOf(emptyList<DownloadOption>()) }
++    val status by DownloadService.status.collectAsState()
++    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
++
++    Scaffold(
++      topBar = {
++        TopAppBar(
++          title = { Text("Download") },
++          navigationIcon = {
++            IconButton(onClick = { backstack.removeLastOrNull() }) {
++              Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
++            }
++          },
++        )
++      },
++    ) { padding ->
++      Column(
++        Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
++        verticalArrangement = Arrangement.spacedBy(10.dp),
++      ) {
++        OutlinedTextField(
++          value = link,
++          onValueChange = {
++            link = it
++            options = emptyList()
++          },
++          label = { Text("Paste a YouTube link") },
++          singleLine = true,
++          modifier = Modifier.fillMaxWidth(),
++        )
++        Button(
++          enabled = link.isNotBlank() && !loading,
++          modifier = Modifier.fillMaxWidth(),
++          onClick = {
++            if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
++            loading = true
++            error = ""
++            scope.launch {
++              YouTubeExtractor.downloadOptions(link)
++                .onSuccess {
++                  options = it
++                  if (it.isEmpty()) error = "No downloadable MP4 or M4A found"
++                }
++                .onFailure { error = "Could not read the link: ${it.message}" }
++              loading = false
++            }
++          },
++        ) { Text("Fetch") }
++        if (loading) CircularProgressIndicator()
++        if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
++        if (status.isNotEmpty()) Text(status)
++        options.forEach { option ->
++          OutlinedButton(
++            modifier = Modifier.fillMaxWidth(),
++            onClick = {
++              DownloadService.pending = option
++              ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
++              options = emptyList()
++            },
++          ) { Text(option.label) }
++        }
++      }
++    }
++  }
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
+new file mode 100644
+index 0000000..8d0e085
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
+@@ -0,0 +1,245 @@
++package app.aryan447.mpvium.download
++
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.app.Service
++import android.content.Intent
++import android.media.MediaCodec
++import android.media.MediaExtractor
++import android.media.MediaFormat
++import android.media.MediaMuxer
++import android.media.MediaScannerConnection
++import android.os.Environment
++import android.os.IBinder
++import androidx.core.app.NotificationCompat
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.launch
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import java.io.File
++import java.io.FileOutputStream
++import java.io.IOException
++import java.io.OutputStream
++import java.nio.ByteBuffer
++import java.util.concurrent.TimeUnit
++
++/** Runs one download at a time in the foreground, with a progress notification. */
++class DownloadService : Service() {
++  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++  private var job: Job? = null
++  private val client = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
++  private val manager by lazy { getSystemService(NotificationManager::class.java) }
++
++  override fun onBind(intent: Intent?): IBinder? = null
++
++  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++    if (intent?.action == ACTION_CANCEL) {
++      job?.cancel()
++      if (job == null) stopSelf()
++      return START_NOT_STICKY
++    }
++    val option = pending
++    pending = null
++    manager.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
++    startForeground(ID, notification("Starting…", 0))
++    if (option == null || job?.isActive == true) {
++      if (job?.isActive != true) stopSelf()
++      return START_NOT_STICKY
++    }
++    job =
++      scope.launch {
++        val message =
++          try {
++            download(option)
++            "Saved to Download/VYBE"
++          } catch (e: CancellationException) {
++            "Download cancelled"
++          } catch (e: Exception) {
++            "Download failed: ${e.message}"
++          }
++        status.value = message
++        stopForeground(STOP_FOREGROUND_REMOVE)
++        manager.notify(
++          ID + 1,
++          NotificationCompat.Builder(this@DownloadService, CHANNEL)
++            .setSmallIcon(android.R.drawable.stat_sys_download_done)
++            .setContentTitle(option.title)
++            .setContentText(message)
++            .setAutoCancel(true)
++            .build(),
++        )
++        job = null
++        stopSelf()
++      }
++    return START_NOT_STICKY
++  }
++
++  override fun onDestroy() {
++    scope.cancel()
++    super.onDestroy()
++  }
++
++  private fun notification(text: String, percent: Int): Notification {
++    val cancel =
++      PendingIntent.getService(
++        this, 0, Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE,
++      )
++    return NotificationCompat.Builder(this, CHANNEL)
++      .setSmallIcon(android.R.drawable.stat_sys_download)
++      .setContentTitle("VYBE download")
++      .setContentText(text)
++      .setProgress(100, percent, false)
++      .setOngoing(true)
++      .setOnlyAlertOnce(true)
++      .addAction(0, "Cancel", cancel)
++      .build()
++  }
++
++  private fun progress(text: String, percent: Int) {
++    status.value = "$text $percent%"
++    manager.notify(ID, notification(status.value, percent))
++  }
++
++  private suspend fun download(option: DownloadOption) {
++    val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "VYBE")
++    if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot create Download/VYBE")
++    val base = option.title.replace(Regex("[\\\\/:*?\"<>|\\n]"), "_").take(80).trim().ifEmpty { "download" }
++    var name = base
++    var n = 2
++    while (File(folder, "$name.${option.extension}").exists()) name = "$base (${n++})"
++    val target = File(folder, "$name.${option.extension}")
++    val videoPart = File(cacheDir, "video.part")
++    val audioPart = File(cacheDir, "audio.part")
++    try {
++      val video = option.videoUrl
++      val audio = option.audioUrl
++      if (video != null && audio != null) {
++        fetch(video, videoPart, "Video")
++        fetch(audio, audioPart, "Audio")
++        status.value = "Merging…"
++        manager.notify(ID, notification("Merging…", 100))
++        merge(videoPart, audioPart, target)
++      } else {
++        fetch(requireNotNull(video ?: audio), videoPart, "Downloading")
++        videoPart.copyTo(target)
++      }
++      option.subtitles.forEach { (language, url) ->
++        currentCoroutineContext().ensureActive()
++        runCatching {
++          client.newCall(Request.Builder().url(url).build()).execute().use { response ->
++            if (response.isSuccessful) File(folder, "$name.$language.vtt").writeBytes(response.body.bytes())
++          }
++        }
++      }
++      MediaScannerConnection.scanFile(this, arrayOf(target.absolutePath), null, null)
++    } catch (e: Throwable) {
++      target.delete()
++      throw e
++    } finally {
++      videoPart.delete()
++      audioPart.delete()
++    }
++  }
++
++  /** Downloads in ranges, because YouTube slows down single long requests. */
++  private suspend fun fetch(url: String, file: File, label: String) {
++    FileOutputStream(file).use { out ->
++      var position = 0L
++      var total = -1L
++      var shown = -1
++      while (total < 0 || position < total) {
++        currentCoroutineContext().ensureActive()
++        val request = Request.Builder().url(url).header("Range", "bytes=$position-${position + CHUNK - 1}").build()
++        client.newCall(request).execute().use { response ->
++          if (!response.isSuccessful) throw IOException("Server said ${response.code}")
++          if (response.code == 206) {
++            total = response.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
++              ?: throw IOException("Unknown file size")
++          } else {
++            total = response.body.contentLength()
++          }
++          val before = position
++          position += copy(response.body.byteStream(), out)
++          if (position == before) throw IOException("Connection ended early")
++          if (response.code != 206) total = position
++        }
++        val percent = (position * 100 / total.coerceAtLeast(1)).toInt().coerceIn(0, 100)
++        if (percent != shown) {
++          shown = percent
++          progress(label, percent)
++        }
++      }
++    }
++  }
++
++  private suspend fun copy(input: java.io.InputStream, output: OutputStream): Long {
++    val buffer = ByteArray(64 * 1024)
++    var copied = 0L
++    while (true) {
++      currentCoroutineContext().ensureActive()
++      val read = input.read(buffer)
++      if (read < 0) return copied
++      output.write(buffer, 0, read)
++      copied += read
++    }
++  }
++
++  /** Puts the video and audio tracks into one MP4 without re-encoding. */
++  private suspend fun merge(video: File, audio: File, target: File) {
++    val muxer = MediaMuxer(target.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
++    val sources = mutableListOf<MediaExtractor>()
++    try {
++      val tracks =
++        listOf(video to "video/", audio to "audio/").map { (file, type) ->
++          val extractor = MediaExtractor().also { sources += it }
++          extractor.setDataSource(file.absolutePath)
++          val index =
++            (0 until extractor.trackCount).firstOrNull {
++              extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(type) == true
++            } ?: throw IOException("Missing $type track")
++          extractor.selectTrack(index)
++          extractor to muxer.addTrack(extractor.getTrackFormat(index))
++        }
++      muxer.start()
++      val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
++      val info = MediaCodec.BufferInfo()
++      tracks.forEach { (extractor, track) ->
++        while (true) {
++          currentCoroutineContext().ensureActive()
++          val size = extractor.readSampleData(buffer, 0)
++          if (size < 0) break
++          val flags =
++            if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
++          info.set(0, size, extractor.sampleTime, flags)
++          muxer.writeSampleData(track, buffer, info)
++          extractor.advance()
++        }
++      }
++      muxer.stop()
++    } finally {
++      sources.forEach { it.release() }
++      muxer.release()
++    }
++  }
++
++  companion object {
++    private const val CHANNEL = "downloads"
++    private const val ID = 4201
++    private const val CHUNK = 8L * 1024 * 1024
++    private const val ACTION_CANCEL = "app.aryan447.mpvium.download.CANCEL"
++
++    /** The option waiting to start. */
++    var pending: DownloadOption? = null
++    val status = MutableStateFlow("")
++  }
++}
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt
 index b2047d9..e439d09 100644
 --- a/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt
@@ -167,6 +586,32 @@ index 30b431d..b818ad9 100644
  
    /**
     * Returns the effective default decoder for the current device.
+diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/PlayerButton.kt b/app/src/main/java/app/aryan447/mpvium/preferences/PlayerButton.kt
+index aeb36d9..5902817 100644
+--- a/app/src/main/java/app/aryan447/mpvium/preferences/PlayerButton.kt
++++ b/app/src/main/java/app/aryan447/mpvium/preferences/PlayerButton.kt
+@@ -1,5 +1,6 @@
+ package app.aryan447.mpvium.preferences
+ 
++import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+ import androidx.compose.material.icons.automirrored.outlined.Segment
+@@ -66,6 +67,7 @@ enum class PlayerButton(
+   HOLD_GESTURE_TOGGLE(Icons.Outlined.SwapVert),
+   STREAM_QUALITY(Icons.Outlined.HighQuality),
+   CLARIFY_REWIND(Icons.Outlined.Hearing),
++  PLAYLIST(Icons.AutoMirrored.Outlined.PlaylistPlay),
+   NONE(Icons.Outlined.Bookmarks),
+ }
+ 
+@@ -115,5 +117,6 @@ fun getPlayerButtonLabel(button: PlayerButton): String =
+     PlayerButton.HOLD_GESTURE_TOGGLE -> "Hold Gesture Mode"
+     PlayerButton.STREAM_QUALITY -> "Stream Quality"
+     PlayerButton.CLARIFY_REWIND -> "Clarify Rewind (-8s)"
++    PlayerButton.PLAYLIST -> "Playlist"
+     PlayerButton.NONE -> "None"
+   }
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/PlayerPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/PlayerPreferences.kt
 index 8dbd7df..5bfa6f7 100644
 --- a/app/src/main/java/app/aryan447/mpvium/preferences/PlayerPreferences.kt
@@ -497,27 +942,18 @@ index dfad6a4..2487aca 100644
        labelMode = BottomNavLabels.Always,
        pillNavigationBar = false,
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt
-index 84a9b8d..26fa920 100644
+index 84a9b8d..60228b2 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt
-@@ -8,7 +8,7 @@ import androidx.compose.material.icons.filled.Home
- import androidx.compose.material.icons.filled.Movie
- import androidx.compose.material.icons.filled.Subscriptions
- import androidx.compose.material.icons.filled.Tv
--import androidx.compose.material.icons.filled.VideoLibrary
-+import androidx.compose.material.icons.filled.AccountCircle
- import androidx.compose.ui.graphics.vector.ImageVector
- import app.aryan447.mpvium.R
- 
-@@ -41,7 +41,7 @@ enum class MainTab(
+@@ -40,7 +40,7 @@ enum class MainTab(
+   TITLES("TITLES", 1, Icons.Filled.Movie, R.string.nav_titles),
    SHOWS("SHOWS", 1, Icons.Filled.Tv, R.string.nav_shows),
    MOVIES("MOVIES", 2, Icons.Filled.Movie, R.string.nav_movies),
-   FOLDERS("FOLDERS", 3, Icons.Filled.Folder, R.string.nav_folders),
--  LIBRARY("LIBRARY", 4, Icons.Filled.VideoLibrary, R.string.nav_library),
-+  LIBRARY("LIBRARY", 4, Icons.Filled.AccountCircle, R.string.nav_profile),
+-  FOLDERS("FOLDERS", 3, Icons.Filled.Folder, R.string.nav_folders),
++  FOLDERS("FOLDERS", 3, Icons.Filled.Home, R.string.nav_home),
+   LIBRARY("LIBRARY", 4, Icons.Filled.VideoLibrary, R.string.nav_library),
    PLAYLISTS("PLAYLISTS", 5, Icons.Filled.Subscriptions, R.string.nav_playlists),
    AUDIO("AUDIO", 6, Icons.Filled.Audiotrack, R.string.nav_audio),
-   ;
 @@ -74,17 +74,7 @@ enum class MainTab(
        else -> null
      }
@@ -534,8 +970,8 @@ index 84a9b8d..26fa920 100644
 -      }
 -      return filtered.ifEmpty { listOf(HOME, TITLES, FOLDERS, LIBRARY, PLAYLISTS) }
 -    }
-+    /** Fixed bottom bar: Folders, Audio, Playlists, Library. */
-+    fun visibleTabs(): List<MainTab> = listOf(FOLDERS, AUDIO, PLAYLISTS, LIBRARY)
++    /** Fixed bottom bar: Home (folders) and Library. */
++    fun visibleTabs(): List<MainTab> = listOf(FOLDERS, LIBRARY)
    }
  }
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt b/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt
@@ -890,6 +1326,27 @@ index 0000000..5671343
 +    }
 +  }
 +}
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/PlayerControlsShared.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/PlayerControlsShared.kt
+index 788eb50..278a510 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/PlayerControlsShared.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/PlayerControlsShared.kt
+@@ -724,6 +724,16 @@ fun RenderPlayerButton(
+       )
+     }
+ 
++    PlayerButton.PLAYLIST -> {
++      if (viewModel.hasPlaylistSupport()) {
++        ControlsButton(
++          icon = PlayerButton.PLAYLIST.icon,
++          onClick = { onOpenSheet(Sheets.Playlist) },
++          modifier = Modifier.size(iconButtonSize),
++        )
++      }
++    }
++
+     PlayerButton.SHUFFLE -> {
+       // Only show shuffle button if there's a playlist (more than one video)
+       if (viewModel.hasPlaylistSupport()) {
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/Seekbar.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/Seekbar.kt
 index 9137fc7..55bd51e 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/components/Seekbar.kt
@@ -1337,6 +1794,248 @@ index 5c232f7..2024745 100644
              color = colorScheme.primary,
              fontSize = 16.sp,
              fontWeight = FontWeight.Bold,
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt
+index 036a024..19d70a4 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt
+@@ -1,5 +1,6 @@
+ package app.aryan447.mpvium.ui.preferences
+ 
++import androidx.compose.material.icons.automirrored.filled.ArrowBack
+ import androidx.annotation.StringRes
+ import androidx.appcompat.app.AppCompatDelegate
+ import androidx.compose.animation.AnimatedContent
+@@ -349,53 +350,18 @@ private fun rememberDashboardSections(isTv: Boolean = LocalIsTv.current): List<D
+   return remember(scheme, isTv) {
+     listOf(
+       DashboardSection(
+-        titleRes = R.string.pref_section_personalize,
++        titleRes = R.string.pref_app_settings,
+         entries = listOf(
+           DashboardEntry(
+             icon = Icons.Outlined.Palette,
+-            titleRes = R.string.pref_appearance_title,
+-            summaryRes = R.string.pref_appearance_summary,
+-            screen = AppearancePreferencesScreen,
++            titleRes = R.string.pref_app_settings,
++            summaryRes = R.string.pref_app_settings_summary,
++            screen = AppSettingsScreen,
+             container = { scheme.primaryContainer },
+             content = { scheme.onPrimaryContainer },
+           ),
+-          DashboardEntry(
+-            icon = Icons.AutoMirrored.Outlined.ViewQuilt,
+-            titleRes = R.string.pref_layout_title,
+-            summaryRes = R.string.pref_layout_summary,
+-            screen = PlayerControlsPreferencesScreen,
+-            container = { scheme.secondaryContainer },
+-            content = { scheme.onSecondaryContainer },
+-          ),
+         ),
+       ),
+-      DashboardSection(
+-        titleRes = R.string.pref_section_playback,
+-        entries = buildList {
+-          add(
+-            DashboardEntry(
+-              icon = Icons.Outlined.PlayCircle,
+-              titleRes = R.string.pref_player,
+-              summaryRes = R.string.pref_player_summary,
+-              screen = PlayerPreferencesScreen,
+-              container = { scheme.tertiaryContainer },
+-              content = { scheme.onTertiaryContainer },
+-            ),
+-          )
+-          if (!isTv) {
+-            add(
+-              DashboardEntry(
+-                icon = Icons.Outlined.Gesture,
+-                titleRes = R.string.pref_gesture,
+-                summaryRes = R.string.pref_gesture_summary,
+-                screen = GesturePreferencesScreen,
+-                container = { scheme.primaryContainer },
+-                content = { scheme.onPrimaryContainer },
+-              ),
+-            )
+-          }
+-        },
+-      ),
+       DashboardSection(
+         titleRes = R.string.pref_section_library_media,
+         entries = listOf(
+@@ -407,30 +373,6 @@ private fun rememberDashboardSections(isTv: Boolean = LocalIsTv.current): List<D
+             container = { scheme.secondaryContainer },
+             content = { scheme.onSecondaryContainer },
+           ),
+-          DashboardEntry(
+-            icon = Icons.Outlined.Memory,
+-            titleRes = R.string.pref_decoder,
+-            summaryRes = R.string.pref_decoder_summary,
+-            screen = DecoderPreferencesScreen,
+-            container = { scheme.tertiaryContainer },
+-            content = { scheme.onTertiaryContainer },
+-          ),
+-          DashboardEntry(
+-            icon = Icons.Outlined.Subtitles,
+-            titleRes = R.string.pref_subtitles,
+-            summaryRes = R.string.pref_subtitles_summary,
+-            screen = SubtitlesPreferencesScreen,
+-            container = { scheme.primaryContainer },
+-            content = { scheme.onPrimaryContainer },
+-          ),
+-          DashboardEntry(
+-            icon = Icons.Outlined.Audiotrack,
+-            titleRes = R.string.pref_audio,
+-            summaryRes = R.string.pref_audio_summary,
+-            screen = AudioPreferencesScreen,
+-            container = { scheme.secondaryContainer },
+-            content = { scheme.onSecondaryContainer },
+-          ),
+         ),
+       ),
+       DashboardSection(
+@@ -908,3 +850,141 @@ private fun LanguagePickerSheet(
+     }
+   }
+ }
++
++/** Player and interface settings, grouped under one entry. */
++@Serializable
++object AppSettingsScreen : Screen {
++  @OptIn(ExperimentalMaterial3Api::class)
++  @Composable
++  override fun Content() {
++    val backstack = LocalBackStack.current
++    val scheme = MaterialTheme.colorScheme
++    val isTv = LocalIsTv.current
++    var showLanguageSheet by rememberSaveable { mutableStateOf(false) }
++    val entries =
++      buildList {
++          add(
++            DashboardEntry(
++              icon = Icons.Outlined.Palette,
++              titleRes = R.string.pref_appearance_title,
++              summaryRes = R.string.pref_appearance_summary,
++              screen = AppearancePreferencesScreen,
++              container = { scheme.primaryContainer },
++              content = { scheme.onPrimaryContainer },
++            ),
++          )
++          add(
++            DashboardEntry(
++              icon = Icons.AutoMirrored.Outlined.ViewQuilt,
++              titleRes = R.string.pref_layout_title,
++              summaryRes = R.string.pref_layout_summary,
++              screen = PlayerControlsPreferencesScreen,
++              container = { scheme.primaryContainer },
++              content = { scheme.onPrimaryContainer },
++            ),
++          )
++          add(
++            DashboardEntry(
++              icon = Icons.Outlined.PlayCircle,
++              titleRes = R.string.pref_player,
++              summaryRes = R.string.pref_player_summary,
++              screen = PlayerPreferencesScreen,
++              container = { scheme.primaryContainer },
++              content = { scheme.onPrimaryContainer },
++            ),
++          )
++          if (!isTv) {
++          add(
++            DashboardEntry(
++              icon = Icons.Outlined.Gesture,
++              titleRes = R.string.pref_gesture,
++              summaryRes = R.string.pref_gesture_summary,
++              screen = GesturePreferencesScreen,
++              container = { scheme.primaryContainer },
++              content = { scheme.onPrimaryContainer },
++            ),
++          )
++          }
++          add(
++            DashboardEntry(
++              icon = Icons.Outlined.Memory,
++              titleRes = R.string.pref_decoder,
++              summaryRes = R.string.pref_decoder_summary,
++              screen = DecoderPreferencesScreen,
++              container = { scheme.primaryContainer },
++              content = { scheme.onPrimaryContainer },
++            ),
++          )
++          add(
++            DashboardEntry(
++              icon = Icons.Outlined.Audiotrack,
++              titleRes = R.string.pref_audio,
++              summaryRes = R.string.pref_audio_summary,
++              screen = AudioPreferencesScreen,
++              container = { scheme.primaryContainer },
++              content = { scheme.onPrimaryContainer },
++            ),
++          )
++          add(
++            DashboardEntry(
++              icon = Icons.Outlined.Subtitles,
++              titleRes = R.string.pref_subtitles,
++              summaryRes = R.string.pref_subtitles_summary,
++              screen = SubtitlesPreferencesScreen,
++              container = { scheme.primaryContainer },
++              content = { scheme.onPrimaryContainer },
++            ),
++          )
++      }
++
++    Scaffold(
++      topBar = {
++        androidx.compose.material3.TopAppBar(
++          title = { Text(stringResource(R.string.pref_app_settings)) },
++          navigationIcon = {
++            IconButton(onClick = { backstack.removeLastOrNull() }) {
++              Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
++            }
++          },
++        )
++      },
++    ) { padding ->
++      LazyColumn(modifier = Modifier.padding(padding)) {
++        item {
++          DashboardGrid(
++            entries = entries,
++            onOpen = { backstack.add(it.screen) },
++            modifier = Modifier.padding(horizontal = 16.dp),
++          )
++        }
++        item {
++          Spacer(modifier = Modifier.height(12.dp))
++          PreferenceCard {
++            SettingsPreferenceRow(
++              title = stringResource(R.string.pref_language_title),
++              summary = currentAppLanguageTag().let { tag ->
++                APP_LANGUAGE_OPTIONS.firstOrNull { it.tag == tag }?.nativeName
++              } ?: stringResource(R.string.pref_language_system),
++              icon = Icons.Outlined.Language,
++              container = scheme.primaryContainer,
++              content = scheme.onPrimaryContainer,
++              onClick = { showLanguageSheet = true },
++            )
++          }
++        }
++      }
++    }
++
++    if (showLanguageSheet) {
++      LanguagePickerSheet(
++        selectedTag = currentAppLanguageTag(),
++        onSelect = { tag ->
++          AppCompatDelegate.setApplicationLocales(
++            if (tag.isEmpty()) LocaleListCompat.getEmptyLocaleList() else LocaleListCompat.forLanguageTags(tag),
++          )
++        },
++        onDismiss = { showLanguageSheet = false },
++      )
++    }
++  }
++}
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/SearchablePreference.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/SearchablePreference.kt
 index 98fd9f9..3e2b050 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/SearchablePreference.kt
@@ -1523,6 +2222,102 @@ index 6a245ee..9c0273f 100644
                  style = MaterialTheme.typography.headlineSmall.copy(
                    fontWeight = FontWeight.Black,
                    letterSpacing = (-0.5).sp,
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/streaming/more/MoreLibraryScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/streaming/more/MoreLibraryScreen.kt
+index 2a64e9f..849ed63 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/streaming/more/MoreLibraryScreen.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/streaming/more/MoreLibraryScreen.kt
+@@ -1,5 +1,8 @@
+ package app.aryan447.mpvium.ui.streaming.more
+ 
++import androidx.compose.material.icons.filled.Audiotrack
++import app.aryan447.mpvium.ui.audio.AudioScreen
++import app.aryan447.mpvium.ui.browser.folderlist.FolderListScreen
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.isSystemInDarkTheme
+ import androidx.compose.foundation.layout.Arrangement
+@@ -20,6 +23,7 @@ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+ import androidx.compose.material.icons.filled.Folder
++import androidx.compose.material.icons.filled.Download
+ import androidx.compose.material.icons.filled.History
+ import androidx.compose.material.icons.filled.Insights
+ import androidx.compose.material.icons.filled.Language
+@@ -104,19 +108,37 @@ object MoreLibraryScreen : Screen {
+       ) {
+         item {
+           LibraryItemCard(
+-            title = stringResource(R.string.library_insights_title),
+-            subtitle = stringResource(R.string.library_insights_summary),
+-            icon = Icons.Filled.Insights,
+-            onClick = { backstack.add(InsightsScreen) },
++            title = "Download",
++            subtitle = "Save video, audio and subtitles from a link",
++            icon = Icons.Filled.Download,
++            onClick = { backstack.add(app.aryan447.mpvium.download.DownloadScreen) },
+           )
+         }
+ 
+         item {
+           LibraryItemCard(
+-            title = stringResource(R.string.library_history_title),
+-            subtitle = stringResource(R.string.library_history_summary),
+-            icon = Icons.Filled.History,
+-            onClick = { backstack.add(RecentlyPlayedScreen) },
++            title = stringResource(R.string.library_settings_title),
++            subtitle = stringResource(R.string.library_settings_summary),
++            icon = Icons.Filled.Settings,
++            onClick = { backstack.add(PreferencesScreen) },
++          )
++        }
++
++        item {
++          LibraryItemCard(
++            title = stringResource(R.string.nav_folders),
++            subtitle = "Your video folders",
++            icon = Icons.Filled.Folder,
++            onClick = { backstack.add(FolderListScreen) },
++          )
++        }
++
++        item {
++          LibraryItemCard(
++            title = stringResource(R.string.nav_audio),
++            subtitle = "Music and audiobooks",
++            icon = Icons.Filled.Audiotrack,
++            onClick = { backstack.add(AudioScreen) },
+           )
+         }
+ 
+@@ -131,20 +153,19 @@ object MoreLibraryScreen : Screen {
+ 
+         item {
+           LibraryItemCard(
+-            title = stringResource(R.string.library_network_title),
+-            subtitle = stringResource(R.string.library_network_summary),
+-            icon = Icons.Filled.Language,
+-            onClick = { backstack.add(NetworkStreamingScreen) },
++            title = stringResource(R.string.library_history_title),
++            subtitle = stringResource(R.string.library_history_summary),
++            icon = Icons.Filled.History,
++            onClick = { backstack.add(RecentlyPlayedScreen) },
+           )
+         }
+ 
+         item {
+-          Spacer(modifier = Modifier.height(8.dp))
+           LibraryItemCard(
+-            title = stringResource(R.string.library_settings_title),
+-            subtitle = stringResource(R.string.library_settings_summary),
+-            icon = Icons.Filled.Settings,
+-            onClick = { backstack.add(PreferencesScreen) },
++            title = stringResource(R.string.library_insights_title),
++            subtitle = stringResource(R.string.library_insights_summary),
++            icon = Icons.Filled.Insights,
++            onClick = { backstack.add(InsightsScreen) },
+           )
+         }
+       }
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/theme/AppTheme.kt b/app/src/main/java/app/aryan447/mpvium/ui/theme/AppTheme.kt
 index a3bb1e8..49c6f04 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/theme/AppTheme.kt
@@ -1553,7 +2348,7 @@ index a3bb1e8..49c6f04 100644
 +val AppTheme.isGlassTheme: Boolean
 +  get() = this == AppTheme.Glass || this == AppTheme.MonoGlass
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/theme/Glass.kt b/app/src/main/java/app/aryan447/mpvium/ui/theme/Glass.kt
-index c26a46d..f833968 100644
+index c26a46d..266cfa6 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/theme/Glass.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/theme/Glass.kt
 @@ -193,17 +193,17 @@ fun Modifier.glassSheen(
@@ -1561,19 +2356,19 @@ index c26a46d..f833968 100644
    return when (kind) {
      GlassKind.Chip -> if (isDark) {
 -      Color(0xFF1E1E24).copy(alpha = 0.45f)
-+      Color(0xFF8A8F9C).copy(alpha = 0.30f)
++      Color.White.copy(alpha = 0.12f)
      } else {
        Color.White.copy(alpha = 0.55f)
      }
      GlassKind.Bar -> if (isDark) {
 -      Color(0xFF0E0E12).copy(alpha = GlassTokens.darkSurfaceAlpha)
-+      Color(0xFF8A8F9C).copy(alpha = GlassTokens.darkSurfaceAlpha)
++      Color.White.copy(alpha = 0.12f)
      } else {
        Color.White.copy(alpha = GlassTokens.lightSurfaceAlpha)
      }
      GlassKind.Card -> if (isDark) {
 -      Color(0xFF141418).copy(alpha = GlassTokens.darkCardAlpha)
-+      Color(0xFF8A8F9C).copy(alpha = GlassTokens.darkCardAlpha)
++      Color.White.copy(alpha = 0.12f)
      } else {
        Color.White.copy(alpha = GlassTokens.lightCardAlpha)
      }
@@ -1665,6 +2460,17 @@ index f875c76..7d01d28 100644
  
      if (subtitles.isNotEmpty()) {
        withContext(Dispatchers.Main) {
+diff --git a/app/src/main/java/app/aryan447/mpvium/utils/media/YouTubeExtractor.kt b/app/src/main/java/app/aryan447/mpvium/utils/media/YouTubeExtractor.kt
+index 19035a0..aa0c07d 100644
+--- a/app/src/main/java/app/aryan447/mpvium/utils/media/YouTubeExtractor.kt
++++ b/app/src/main/java/app/aryan447/mpvium/utils/media/YouTubeExtractor.kt
+@@ -151,4 +151,6 @@ object YouTubeExtractor {
+    */
+   fun playlistPages(url: String, maxItems: Int = DEFAULT_PLAYLIST_LIMIT): Flow<YouTubePlaylistPage> =
+     YouTubeStreamResolver.playlistPages(url, maxItems)
++
++  suspend fun downloadOptions(url: String) = runCatching { YouTubeStreamResolver.downloadOptions(url) }
+ }
 diff --git a/app/src/main/java/app/aryan447/mpvium/utils/update/UpdateFeature.kt b/app/src/main/java/app/aryan447/mpvium/utils/update/UpdateFeature.kt
 index 1779a30..fb86c4a 100644
 --- a/app/src/main/java/app/aryan447/mpvium/utils/update/UpdateFeature.kt
@@ -2352,16 +3158,91 @@ index cf64a2c..9a72e2a 100644
    <string name="mediainfo_track_video_detail">%1$d-bit %2$s • %3$s</string>
 diff --git a/app/src/main/res/values/strings_custom.xml b/app/src/main/res/values/strings_custom.xml
 new file mode 100644
-index 0000000..53fecdd
+index 0000000..5b32672
 --- /dev/null
 +++ b/app/src/main/res/values/strings_custom.xml
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,8 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<resources>
 +  <string name="theme_mono_glass">Mono glass</string>
 +  <string name="pref_appearance_glass_effect_title">Glass effect</string>
 +  <string name="nav_profile">Profile</string>
++  <string name="pref_app_settings">App settings</string>
++  <string name="pref_app_settings_summary">Appearance, player, gestures, decoder, audio, subtitles</string>
 +</resources>
+diff --git a/app/src/playstore/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt b/app/src/playstore/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
+index 57df53a..a2578c8 100644
+--- a/app/src/playstore/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
++++ b/app/src/playstore/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
+@@ -15,4 +15,7 @@ internal object YouTubeStreamResolver {
+ 
+   @Suppress("UNUSED_PARAMETER")
+   fun playlistPages(url: String, maxItems: Int): Flow<YouTubePlaylistPage> = emptyFlow()
++
++  suspend fun downloadOptions(url: String): List<app.aryan447.mpvium.download.DownloadOption> =
++    throw UnsupportedOperationException("Downloads are not available in this build")
+ }
+diff --git a/app/src/standard/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt b/app/src/standard/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
+index 5268c0a..350f97b 100644
+--- a/app/src/standard/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
++++ b/app/src/standard/java/app/aryan447/mpvium/utils/media/YouTubeStreamResolver.kt
+@@ -71,6 +71,56 @@ internal object YouTubeStreamResolver {
+     }
+   }
+ 
++  suspend fun downloadOptions(url: String): List<app.aryan447.mpvium.download.DownloadOption> =
++    withContext(Dispatchers.IO) {
++      ensureInitialized()
++      val extractor = ServiceList.YouTube.getStreamExtractor(url.trim())
++      extractor.fetchPage()
++      val title = extractor.name
++      val subtitles =
++        runCatching {
++          extractor.getSubtitles(org.schabi.newpipe.extractor.MediaFormat.VTT)
++            .filter { it.isUrl }
++            .sortedBy { it.isAutoGenerated }
++            .distinctBy { it.languageTag }
++            .filter { it.languageTag.startsWith("en") || !it.isAutoGenerated }
++            .map { it.languageTag to it.content }
++        }.getOrDefault(emptyList())
++      val audio =
++        extractor.audioStreams
++          .filter { it.isUrl && it.format == org.schabi.newpipe.extractor.MediaFormat.M4A }
++          .maxByOrNull { it.averageBitrate }
++      val merged =
++        if (audio == null) {
++          emptyList()
++        } else {
++          extractor.videoOnlyStreams
++            .filter {
++              it.isUrl && it.format == org.schabi.newpipe.extractor.MediaFormat.MPEG_4 &&
++                it.codec?.startsWith("avc") == true && it.height in 1..1080
++            }
++            .sortedByDescending { it.height }
++            .distinctBy { it.height }
++            .map {
++              app.aryan447.mpvium.download.DownloadOption(
++                "Video ${it.height}p", title, it.content, audio.content, "mp4", subtitles,
++              )
++            }
++        }
++      val single =
++        extractor.videoStreams
++          .filter { it.isUrl && it.format == org.schabi.newpipe.extractor.MediaFormat.MPEG_4 }
++          .maxByOrNull { it.height }
++          ?.let {
++            app.aryan447.mpvium.download.DownloadOption(
++              "Video ${it.height}p (no merge)", title, it.content, null, "mp4", subtitles,
++            )
++          }
++      val audioOnly =
++        audio?.let { app.aryan447.mpvium.download.DownloadOption("Audio only (M4A)", title, null, it.content, "m4a") }
++      merged + listOfNotNull(single, audioOnly)
++    }
++
+   fun playlistPages(url: String, maxItems: Int): Flow<YouTubePlaylistPage> = flow {
+     ensureInitialized()
+     val canonicalUrl = YouTubeExtractor.playlistUrl(url)
 diff --git a/app/src/test/java/app/aryan447/mpvium/screenshots/ShowcaseScreenshotsTest.kt b/app/src/test/java/app/aryan447/mpvium/screenshots/ShowcaseScreenshotsTest.kt
 index 5e52b5f..ada954c 100644
 --- a/app/src/test/java/app/aryan447/mpvium/screenshots/ShowcaseScreenshotsTest.kt
@@ -2385,7 +3266,7 @@ index 5e52b5f..ada954c 100644
                icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
                label = {
 diff --git a/app/src/test/java/app/aryan447/mpvium/ui/browser/MainTabsTest.kt b/app/src/test/java/app/aryan447/mpvium/ui/browser/MainTabsTest.kt
-index 796d05c..e7857ee 100644
+index 796d05c..e43556d 100644
 --- a/app/src/test/java/app/aryan447/mpvium/ui/browser/MainTabsTest.kt
 +++ b/app/src/test/java/app/aryan447/mpvium/ui/browser/MainTabsTest.kt
 @@ -1,153 +1,14 @@
@@ -2542,7 +3423,7 @@ index 796d05c..e7857ee 100644
 -    assertEquals(listOf(MainTab.HOME, MainTab.TITLES, MainTab.FOLDERS, MainTab.LIBRARY, MainTab.PLAYLISTS), visible)
 +  fun visibleTabs_areFixedInOrder() {
 +    assertEquals(
-+      listOf(MainTab.FOLDERS, MainTab.AUDIO, MainTab.PLAYLISTS, MainTab.LIBRARY),
++      listOf(MainTab.FOLDERS, MainTab.LIBRARY),
 +      MainTab.visibleTabs(),
 +    )
    }

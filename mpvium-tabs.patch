@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index a8bfc2e..8a58179 100644
+index a8bfc2e..4b2a2f0 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -22,7 +22,9 @@ android {
@@ -13,30 +13,6 @@ index a8bfc2e..8a58179 100644
  
      vectorDrawables {
        useSupportLibrary = true
-@@ -261,6 +263,9 @@ dependencies {
-   implementation(libs.kotlinx.immutable.collections)
-   implementation(libs.kotlinx.serialization.json)
-   implementation(libs.okhttp)
-+  // yt-dlp, Python and FFmpeg for the downloader.
-+  implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
-+  implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
- 
-   implementation(libs.truetype.parser)
-   implementation(libs.fsaf)
-diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
-index f2c07da..3369d7a 100644
---- a/app/proguard-rules.pro
-+++ b/app/proguard-rules.pro
-@@ -102,3 +102,9 @@
- -dontwarn java.beans.**
- -dontwarn javax.script.**
- -dontwarn jdk.dynalink.**
-+
-+-keep class com.yausername.** { *; }
-+-keep class org.apache.commons.compress.** { *; }
-+-keep class com.fasterxml.jackson.** { *; }
-+-dontwarn org.apache.commons.compress.**
-+-dontwarn com.fasterxml.jackson.**
 diff --git a/app/src/debug/res/values/strings.xml b/app/src/debug/res/values/strings.xml
 index 66abda4..c4dacc7 100644
 --- a/app/src/debug/res/values/strings.xml
@@ -55,30 +31,6 @@ index 66abda4..c4dacc7 100644
 -    <string name="app_name" translatable="false">VYBE</string>
 +    <string name="app_name" translatable="false">MPVLC</string>
  </resources>
-diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
-index c852a50..a01dda1 100644
---- a/app/src/main/AndroidManifest.xml
-+++ b/app/src/main/AndroidManifest.xml
-@@ -21,6 +21,7 @@
-     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
- 
-     <uses-feature
-@@ -311,6 +312,11 @@
-             </intent-filter>
-         </activity>
- 
-+        <service
-+            android:name=".download.DownloadService"
-+            android:exported="false"
-+            android:foregroundServiceType="dataSync" />
-+
-         <service
-             android:name=".ui.player.MediaPlaybackService"
-             android:enabled="true"
 diff --git a/app/src/main/java/app/aryan447/mpvium/MainActivity.kt b/app/src/main/java/app/aryan447/mpvium/MainActivity.kt
 index 72bff29..b04d5d0 100644
 --- a/app/src/main/java/app/aryan447/mpvium/MainActivity.kt
@@ -100,1143 +52,12 @@ index 72bff29..b04d5d0 100644
        val systemBarStyle = SystemBarStyle.auto(
          lightScrim = if (isGlass) Color.Transparent.toArgb() else Color.White.toArgb(),
          darkScrim = Color.Transparent.toArgb(),
-diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadOption.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadOption.kt
-new file mode 100644
-index 0000000..c15b461
---- /dev/null
-+++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadOption.kt
-@@ -0,0 +1,11 @@
-+package app.aryan447.mpvium.download
-+
-+/** One requested download. The other choices come from [DownloadSettings]. */
-+data class DownloadOption(
-+  val title: String,
-+  val pageUrl: String,
-+  val audioOnly: Boolean = false,
-+  val maxHeight: Int = 1080,
-+) {
-+  val label: String get() = if (audioOnly) "Audio" else if (maxHeight == 0) "Best video" else "Video ${maxHeight}p"
-+}
-diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
-new file mode 100644
-index 0000000..4731a39
---- /dev/null
-+++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
-@@ -0,0 +1,213 @@
-+package app.aryan447.mpvium.download
-+
-+import android.content.Context
-+import android.content.Intent
-+import android.os.Environment
-+import androidx.core.content.ContextCompat
-+import com.yausername.youtubedl_android.YoutubeDLRequest
-+import kotlinx.coroutines.flow.MutableStateFlow
-+import kotlinx.coroutines.flow.update
-+import java.io.File
-+
-+enum class DownloadState { Running, Waiting, Paused, Saved, Failed }
-+
-+data class QueueItem(
-+  val id: Long,
-+  val option: DownloadOption,
-+  val state: DownloadState = DownloadState.Waiting,
-+  val percent: Int = 0,
-+  val message: String = "Waiting",
-+)
-+
-+/** Downloads of this app session, shared by the screens and the service. */
-+object DownloadQueue {
-+  val items = MutableStateFlow(emptyList<QueueItem>())
-+  private var nextId = 1L
-+  private var store: android.content.SharedPreferences? = null
-+
-+  /** Restores the list from the last session; unfinished downloads come back paused. */
-+  @Synchronized
-+  fun load(context: Context) {
-+    if (store != null) return
-+    val prefs = context.applicationContext.getSharedPreferences("download_queue", Context.MODE_PRIVATE)
-+    store = prefs
-+    val saved = org.json.JSONArray(prefs.getString("items", "[]"))
-+    items.value =
-+      (0 until saved.length()).map { index ->
-+        val o = saved.getJSONObject(index)
-+        val state = DownloadState.valueOf(o.getString("state"))
-+        val unfinished = state == DownloadState.Running || state == DownloadState.Waiting
-+        QueueItem(
-+          o.getLong("id"),
-+          DownloadOption(o.getString("title"), o.getString("url"), o.getBoolean("audio"), o.getInt("height")),
-+          if (unfinished) DownloadState.Paused else state,
-+          message = if (unfinished) "Paused" else o.getString("message"),
-+        )
-+      }
-+    nextId = (items.value.maxOfOrNull { it.id } ?: 0L) + 1
-+  }
-+
-+  private fun save() {
-+    val array = org.json.JSONArray()
-+    items.value.forEach {
-+      array.put(
-+        org.json.JSONObject()
-+          .put("id", it.id).put("title", it.option.title).put("url", it.option.pageUrl)
-+          .put("audio", it.option.audioOnly).put("height", it.option.maxHeight)
-+          .put("state", it.state.name).put("message", it.message),
-+      )
-+    }
-+    store?.edit()?.putString("items", array.toString())?.apply()
-+  }
-+
-+  fun add(context: Context, option: DownloadOption) {
-+    load(context)
-+    val duplicate =
-+      items.value.any {
-+        it.option.pageUrl == option.pageUrl && it.option.audioOnly == option.audioOnly &&
-+          it.state != DownloadState.Failed && it.state != DownloadState.Saved
-+      }
-+    if (duplicate) return
-+    val item = QueueItem(nextId++, option)
-+    items.update { it + item }
-+    save()
-+    start(context)
-+  }
-+
-+  fun retry(context: Context, id: Long) {
-+    update(id) { it.copy(state = DownloadState.Waiting, percent = 0, message = "Waiting") }
-+    start(context)
-+  }
-+
-+  fun cancel(context: Context, item: QueueItem) {
-+    if (item.state == DownloadState.Running) {
-+      ContextCompat.startForegroundService(
-+        context,
-+        Intent(context, DownloadService::class.java)
-+          .setAction(DownloadService.ACTION_CANCEL)
-+          .putExtra(DownloadService.EXTRA_ID, item.id),
-+      )
-+    } else {
-+      remove(item.id)
-+      DownloadService.workDir(context, item.id).deleteRecursively()
-+    }
-+  }
-+
-+  fun pause(context: Context, item: QueueItem) {
-+    ContextCompat.startForegroundService(
-+      context,
-+      Intent(context, DownloadService::class.java)
-+        .setAction(DownloadService.ACTION_PAUSE)
-+        .putExtra(DownloadService.EXTRA_ID, item.id),
-+    )
-+  }
-+
-+  fun update(id: Long, change: (QueueItem) -> QueueItem) {
-+    val before = items.value.firstOrNull { it.id == id }?.state
-+    items.update { list -> list.map { if (it.id == id) change(it) else it } }
-+    if (items.value.firstOrNull { it.id == id }?.state != before) save()
-+  }
-+
-+  fun remove(id: Long) {
-+    items.update { list -> list.filterNot { it.id == id } }
-+    save()
-+  }
-+
-+  private fun start(context: Context) {
-+    ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
-+  }
-+}
-+
-+object DownloadSettings {
-+  val folderChoices = listOf("Download/MPVLC", "Movies/MPVLC", "Music/MPVLC")
-+
-+  fun fileBase(title: String) =
-+    title.replace(Regex("[\\\\/:*?\"<>|\\n]"), "_").take(80).trim().ifEmpty { "download" }
-+
-+  private fun resolve(path: String) =
-+    if (path.startsWith("/")) File(path) else File(Environment.getExternalStorageDirectory(), path)
-+
-+  /** Names of files already saved, so batch downloads can skip them. */
-+  fun downloadedNames(context: Context): Set<String> =
-+    allFolders(context)
-+      .flatMap { it.listFiles()?.toList() ?: emptyList() }
-+      .filter { it.isFile && it.extension.lowercase() in setOf("mp4", "m4a", "mkv", "webm", "mp3", "opus") }
-+      .map { it.nameWithoutExtension }
-+      .toSet()
-+
-+  private fun prefs(context: Context) = context.getSharedPreferences("downloads", Context.MODE_PRIVATE)
-+
-+  fun wifiOnly(context: Context) = prefs(context).getBoolean("wifi_only", false)
-+  fun hidden(context: Context) = prefs(context).getBoolean("hidden", false)
-+  fun subtitles(context: Context) = prefs(context).getBoolean("subtitles", true)
-+  fun videoFolder(context: Context) = prefs(context).getString("video_folder", null) ?: "Movies/MPVLC"
-+  fun audioFolder(context: Context) = prefs(context).getString("audio_folder", null) ?: "Download/MPVLC"
-+
-+  fun set(context: Context, key: String, value: Boolean) = prefs(context).edit().putBoolean(key, value).apply()
-+  fun set(context: Context, key: String, value: String) = prefs(context).edit().putString(key, value).apply()
-+
-+  fun folder(context: Context, audio: Boolean): File {
-+    val base = resolve(if (audio) audioFolder(context) else videoFolder(context))
-+    return if (hidden(context)) File(base, ".hidden") else base
-+  }
-+
-+  /** Every place a download may have been saved. */
-+  fun allFolders(context: Context): List<File> =
-+    (folderChoices + "Download/VYBE" + videoFolder(context) + audioFolder(context)).distinct().flatMap {
-+      val base = resolve(it)
-+      listOf(base, File(base, ".hidden"))
-+    }
-+
-+  fun flag(context: Context, key: String, initial: Boolean) = prefs(context).getBoolean(key, initial)
-+  fun choice(context: Context, key: String, initial: String) = prefs(context).getString(key, null) ?: initial
-+
-+  fun request(context: Context, option: DownloadOption, work: File): YoutubeDLRequest {
-+    val request = YoutubeDLRequest(option.pageUrl)
-+    request.addOption("--no-playlist")
-+    request.addOption("--no-mtime")
-+    request.addOption("--continue")
-+    // A pasted link has no title yet, so the engine names that file.
-+    // Titles from a pasted link are unknown until the engine reads the page.
-+    val title =
-+      if (option.title.startsWith("http")) "%(title).80B" else fileBase(option.title).replace("%", "%%")
-+    val template = choice(context, "name_template", "{title}").takeIf { "{title}" in it || "{id}" in it } ?: "{title}"
-+    val name =
-+      template
-+        .replace(Regex("[\\\\/%:*?\"<>|]"), "_")
-+        .replace("{title}", title)
-+        .replace("{id}", "%(id)s")
-+        .replace("{channel}", "%(uploader).40B")
-+        .replace("{date}", "%(upload_date)s")
-+    request.addOption("-o", "${work.absolutePath}/$name.%(ext)s")
-+    if (option.audioOnly) {
-+      request.addOption("-f", "bestaudio/best")
-+      request.addOption("-x")
-+      val format = choice(context, "audio_format", "m4a")
-+      request.addOption("--audio-format", format)
-+      val bitrate = choice(context, "bitrate", "Best")
-+      request.addOption("--audio-quality", if (bitrate == "Best") "0" else "${bitrate}K")
-+    } else {
-+      val limit = if (option.maxHeight == 0) "" else "[height<=${option.maxHeight}]"
-+      request.addOption("-f", "bv*$limit+ba/b$limit/b")
-+      val container = choice(context, "container", "mp4")
-+      request.addOption("--merge-output-format", container)
-+      request.addOption("--remux-video", container)
-+      if (container == "mp4") request.addOption("-S", "vcodec:h264,res,acodec:m4a")
-+      val embed = flag(context, "embed_subs", true) && container != "webm"
-+      val beside = flag(context, "subtitles", true)
-+      if (embed || beside) {
-+        request.addOption("--sub-langs", choice(context, "sub_langs", "en.*"))
-+        if (flag(context, "auto_subs", true)) request.addOption("--write-auto-subs")
-+        if (beside) request.addOption("--write-subs")
-+        if (embed) request.addOption("--embed-subs")
-+      }
-+    }
-+    val format = choice(context, "audio_format", "m4a")
-+    val takesPicture = if (option.audioOnly) format != "opus" else choice(context, "container", "mp4") != "webm"
-+    if (flag(context, "thumbnail", false) && takesPicture) request.addOption("--embed-thumbnail")
-+    if (flag(context, "chapters", true)) request.addOption("--embed-chapters")
-+    if (flag(context, "metadata", true)) request.addOption("--embed-metadata")
-+    if (flag(context, "sponsorblock", false)) request.addOption("--sponsorblock-remove", "sponsor,selfpromo")
-+    return request
-+  }
-+}
-diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
-new file mode 100644
-index 0000000..c84aa8b
---- /dev/null
-+++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
-@@ -0,0 +1,181 @@
-+package app.aryan447.mpvium.download
-+
-+import android.app.Notification
-+import android.app.NotificationChannel
-+import android.app.NotificationManager
-+import android.app.PendingIntent
-+import android.app.Service
-+import android.content.Context
-+import android.media.MediaScannerConnection
-+import com.yausername.youtubedl_android.YoutubeDL
-+import android.content.Intent
-+import android.net.ConnectivityManager
-+import android.os.IBinder
-+import androidx.core.app.NotificationCompat
-+import kotlinx.coroutines.CancellationException
-+import kotlinx.coroutines.CoroutineScope
-+import kotlinx.coroutines.Dispatchers
-+import kotlinx.coroutines.Job
-+import kotlinx.coroutines.SupervisorJob
-+import kotlinx.coroutines.cancel
-+import kotlinx.coroutines.currentCoroutineContext
-+import kotlinx.coroutines.ensureActive
-+import kotlinx.coroutines.isActive
-+import kotlinx.coroutines.launch
-+import kotlinx.coroutines.withContext
-+import java.io.File
-+import java.io.IOException
-+
-+/** Runs one download at a time in the foreground, with a progress notification. */
-+class DownloadService : Service() {
-+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-+  private var job: Job? = null
-+  private var currentId = 0L
-+  private val manager by lazy { getSystemService(NotificationManager::class.java) }
-+
-+  override fun onBind(intent: Intent?): IBinder? = null
-+
-+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-+    manager.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
-+    startForeground(ID, notification("Starting…", 0))
-+    if (intent?.action == ACTION_CANCEL) {
-+      val id = intent.getLongExtra(EXTRA_ID, currentId)
-+      DownloadQueue.remove(id)
-+      workDir(this, id).deleteRecursively()
-+      if (id == currentId) stopCurrent()
-+    }
-+    if (intent?.action == ACTION_PAUSE) {
-+      val id = intent.getLongExtra(EXTRA_ID, currentId)
-+      DownloadQueue.update(id) { it.copy(state = DownloadState.Paused, message = "Paused") }
-+      if (id == currentId) stopCurrent()
-+    }
-+    if (job == null) startNext()
-+    return START_NOT_STICKY
-+  }
-+
-+  private fun stopCurrent() {
-+    job?.cancel()
-+    YoutubeDL.getInstance().destroyProcessById(currentId.toString())
-+  }
-+
-+  private fun startNext() {
-+    val item = DownloadQueue.items.value.firstOrNull { it.state == DownloadState.Waiting }
-+    if (item == null) {
-+      stopForeground(STOP_FOREGROUND_REMOVE)
-+      stopSelf()
-+      return
-+    }
-+    currentId = item.id
-+    DownloadQueue.update(item.id) { it.copy(state = DownloadState.Running, message = "Starting…") }
-+    job =
-+      scope.launch(Dispatchers.Main) {
-+        try {
-+          withContext(Dispatchers.IO) {
-+            if (DownloadSettings.wifiOnly(this@DownloadService) &&
-+              getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
-+            ) {
-+              throw IOException("Wi-Fi only is on")
-+            }
-+            download(item)
-+          }
-+          DownloadQueue.update(item.id) { it.copy(state = DownloadState.Saved, percent = 100, message = "Saved") }
-+          finished(item, "Saved")
-+        } catch (e: CancellationException) {
-+          // Removed from the queue by the person; nothing to report.
-+        } catch (e: Exception) {
-+          // Stopping the engine for pause or cancel also ends up here.
-+          if (isActive) {
-+            val reason = e.message?.lineSequence()?.lastOrNull { it.isNotBlank() } ?: "Failed"
-+            DownloadQueue.update(item.id) { it.copy(state = DownloadState.Failed, message = reason) }
-+            finished(item, "Failed: $reason")
-+          }
-+        } finally {
-+          job = null
-+          if (scope.isActive) startNext()
-+        }
-+      }
-+  }
-+
-+  private fun finished(item: QueueItem, message: String) {
-+    manager.notify(
-+      (item.id % 10000).toInt() + ID + 1,
-+      NotificationCompat.Builder(this, CHANNEL)
-+        .setSmallIcon(android.R.drawable.stat_sys_download_done)
-+        .setContentTitle(item.option.title)
-+        .setContentText(message)
-+        .setAutoCancel(true)
-+        .build(),
-+    )
-+  }
-+
-+  override fun onDestroy() {
-+    scope.cancel()
-+    super.onDestroy()
-+  }
-+
-+  private fun notification(text: String, percent: Int): Notification {
-+    val cancel =
-+      PendingIntent.getService(
-+        this, 0, Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL),
-+        PendingIntent.FLAG_IMMUTABLE,
-+      )
-+    return NotificationCompat.Builder(this, CHANNEL)
-+      .setSmallIcon(android.R.drawable.stat_sys_download)
-+      .setContentTitle("MPVLC download")
-+      .setContentText(text)
-+      .setProgress(100, percent, false)
-+      .setOngoing(true)
-+      .setOnlyAlertOnce(true)
-+      .addAction(0, "Cancel", cancel)
-+      .build()
-+  }
-+
-+  private fun progress(text: String, percent: Int) {
-+    DownloadQueue.update(currentId) {
-+      if (it.state == DownloadState.Running) it.copy(percent = percent, message = text) else it
-+    }
-+    manager.notify(ID, notification(text, percent))
-+  }
-+
-+  private suspend fun download(item: QueueItem) {
-+    val option = item.option
-+    Engine.init(this)
-+    val folder = DownloadSettings.folder(this, option.audioOnly)
-+    if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot create ${folder.name} folder")
-+    // Work in private storage so a paused download can continue where it stopped.
-+    val work = workDir(this, item.id).apply { mkdirs() }
-+    val request = DownloadSettings.request(this, option, work)
-+    var shown = -1
-+    YoutubeDL.getInstance().execute(request, item.id.toString()) { done, eta, _ ->
-+      val percent = done.toInt().coerceIn(0, 100)
-+      if (percent != shown) {
-+        shown = percent
-+        progress(if (eta > 0) "$percent% · ${eta}s left" else "Working…", percent)
-+      }
-+    }
-+    currentCoroutineContext().ensureActive()
-+    val made = work.listFiles()?.filter { it.isFile && it.extension !in setOf("part", "ytdl") }.orEmpty()
-+    if (made.isEmpty()) throw IOException("Nothing was downloaded")
-+    val saved =
-+      made.map { file ->
-+        var target = File(folder, file.name)
-+        var n = 2
-+        while (target.exists()) target = File(folder, "${file.nameWithoutExtension} (${n++}).${file.extension}")
-+        file.copyTo(target)
-+        target.absolutePath
-+      }
-+    work.deleteRecursively()
-+    MediaScannerConnection.scanFile(this, saved.toTypedArray(), null, null)
-+  }
-+
-+  companion object {
-+    private const val CHANNEL = "downloads"
-+    private const val ID = 4201
-+    const val ACTION_CANCEL = "app.aryan447.mpvium.download.CANCEL"
-+
-+    const val EXTRA_ID = "id"
-+    const val ACTION_PAUSE = "app.aryan447.mpvium.download.PAUSE"
-+
-+    fun workDir(context: Context, id: Long) = File(context.cacheDir, "downloads/$id")
-+  }
-+}
-diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
-new file mode 100644
-index 0000000..678199d
---- /dev/null
-+++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
-@@ -0,0 +1,288 @@
-+package app.aryan447.mpvium.download
-+
-+import kotlinx.coroutines.withContext
-+import kotlinx.coroutines.launch
-+import kotlinx.coroutines.Dispatchers
-+import com.yausername.youtubedl_android.YoutubeDL
-+import androidx.compose.runtime.rememberCoroutineScope
-+import androidx.compose.runtime.LaunchedEffect
-+import androidx.compose.material3.Surface
-+import androidx.compose.foundation.shape.RoundedCornerShape
-+import androidx.compose.foundation.clickable
-+import androidx.activity.result.contract.ActivityResultContracts
-+import androidx.activity.compose.rememberLauncherForActivityResult
-+import android.widget.Toast
-+import android.provider.DocumentsContract
-+import android.content.ClipData
-+import android.content.ClipboardManager
-+import android.content.Intent
-+import android.os.Build
-+import androidx.compose.foundation.horizontalScroll
-+import androidx.compose.foundation.layout.Arrangement
-+import androidx.compose.foundation.layout.Column
-+import androidx.compose.foundation.layout.Row
-+import androidx.compose.foundation.layout.fillMaxSize
-+import androidx.compose.foundation.layout.fillMaxWidth
-+import androidx.compose.foundation.layout.padding
-+import androidx.compose.foundation.rememberScrollState
-+import androidx.compose.foundation.verticalScroll
-+import androidx.compose.material.icons.Icons
-+import androidx.compose.material.icons.automirrored.filled.ArrowBack
-+import androidx.compose.material3.Button
-+import androidx.compose.material3.ExperimentalMaterial3Api
-+import androidx.compose.material3.FilterChip
-+import androidx.compose.material3.Icon
-+import androidx.compose.material3.IconButton
-+import androidx.compose.material3.MaterialTheme
-+import androidx.compose.material3.OutlinedButton
-+import androidx.compose.material3.OutlinedTextField
-+import androidx.compose.material3.Scaffold
-+import androidx.compose.material3.Switch
-+import androidx.compose.material3.Text
-+import androidx.compose.material3.TopAppBar
-+import androidx.compose.runtime.Composable
-+import androidx.compose.runtime.collectAsState
-+import androidx.compose.runtime.getValue
-+import androidx.compose.runtime.mutableStateOf
-+import androidx.compose.runtime.remember
-+import androidx.compose.runtime.setValue
-+import androidx.compose.ui.Alignment
-+import androidx.compose.ui.Modifier
-+import androidx.compose.ui.platform.LocalContext
-+import androidx.compose.ui.unit.dp
-+import androidx.core.net.toUri
-+import app.aryan447.mpvium.BuildConfig
-+import app.aryan447.mpvium.presentation.Screen
-+import app.aryan447.mpvium.ui.utils.LocalBackStack
-+import kotlinx.serialization.Serializable
-+import java.io.File
-+
-+@OptIn(ExperimentalMaterial3Api::class)
-+@Composable
-+private fun Page(title: String, content: @Composable () -> Unit) {
-+  val backstack = LocalBackStack.current
-+  Scaffold(
-+    topBar = {
-+      TopAppBar(
-+        title = { Text(title) },
-+        navigationIcon = {
-+          IconButton(onClick = { backstack.removeLastOrNull() }) {
-+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-+          }
-+        },
-+      )
-+    },
-+  ) { padding ->
-+    Column(
-+      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-+      verticalArrangement = Arrangement.spacedBy(12.dp),
-+    ) { content() }
-+  }
-+}
-+
-+@Composable
-+private fun Toggle(title: String, key: String, initial: Boolean) {
-+  val context = LocalContext.current
-+  var checked by remember { mutableStateOf(initial) }
-+  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-+    Text(title, Modifier.weight(1f))
-+    Switch(
-+      checked = checked,
-+      onCheckedChange = {
-+        checked = it
-+        DownloadSettings.set(context, key, it)
-+      },
-+    )
-+  }
-+}
-+
-+/** A tappable row that opens the system folder chooser. */
-+@Composable
-+internal fun FolderChoice(title: String, key: String, initial: String) {
-+  val context = LocalContext.current
-+  var selected by remember { mutableStateOf(initial) }
-+  val picker =
-+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-+      if (uri != null) {
-+        val id = DocumentsContract.getTreeDocumentId(uri)
-+        val volume = id.substringBefore(':')
-+        val path = id.substringAfter(':', "")
-+        val folder =
-+          when {
-+            volume == "primary" -> "/storage/emulated/0/$path"
-+            volume == "home" -> "/storage/emulated/0/Documents/$path"
-+            else -> "/storage/$volume/$path"
-+          }.trimEnd('/')
-+        if (File(folder).isDirectory) {
-+          selected = folder
-+          DownloadSettings.set(context, key, folder)
-+        } else {
-+          Toast.makeText(context, "Choose a folder on phone storage or SD card", Toast.LENGTH_LONG).show()
-+        }
-+      }
-+    }
-+  Surface(
-+    modifier = Modifier.fillMaxWidth().clickable { picker.launch(null) },
-+    shape = RoundedCornerShape(18.dp),
-+    color = MaterialTheme.colorScheme.surfaceContainer,
-+  ) {
-+    Column(Modifier.padding(14.dp)) {
-+      Text(title, style = MaterialTheme.typography.titleSmall)
-+      Text(selected, style = MaterialTheme.typography.bodySmall)
-+    }
-+  }
-+}
-+
-+@Composable
-+private fun Choice(title: String, key: String, initial: String, values: List<String>) {
-+  val context = LocalContext.current
-+  var selected by remember { mutableStateOf(DownloadSettings.choice(context, key, initial)) }
-+  Text(title, style = MaterialTheme.typography.titleSmall)
-+  Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+    values.forEach { value ->
-+      FilterChip(
-+        selected = selected == value,
-+        onClick = {
-+          selected = value
-+          DownloadSettings.set(context, key, value)
-+        },
-+        label = { Text(value) },
-+      )
-+    }
-+  }
-+}
-+
-+@Serializable
-+object DownloadSettingsScreen : Screen {
-+  @Composable
-+  override fun Content() {
-+    val context = LocalContext.current
-+    Page("Downloads") {
-+      Toggle("Wi-Fi only", "wifi_only", DownloadSettings.wifiOnly(context))
-+      Toggle("Hide new downloads from gallery apps", "hidden", DownloadSettings.hidden(context))
-+      Toggle("Save subtitle files beside videos", "subtitles", DownloadSettings.subtitles(context))
-+      Toggle("Embed subtitles in videos", "embed_subs", DownloadSettings.flag(context, "embed_subs", true))
-+      Toggle("Include auto-generated subtitles", "auto_subs", DownloadSettings.flag(context, "auto_subs", true))
-+      Choice("Subtitle language", "sub_langs", "en.*", listOf("en.*", "bn.*", "hi.*", "all"))
-+      Choice("Video container", "container", "mp4", listOf("mp4", "mkv", "webm"))
-+      Choice("Audio format", "audio_format", "m4a", listOf("m4a", "mp3", "opus"))
-+      Choice("Audio bitrate (kbps)", "bitrate", "Best", listOf("Best", "320", "256", "192", "128", "64"))
-+      var template by remember { mutableStateOf(DownloadSettings.choice(context, "name_template", "{title}")) }
-+      OutlinedTextField(
-+        value = template,
-+        onValueChange = {
-+          template = it
-+          DownloadSettings.set(context, "name_template", it)
-+        },
-+        label = { Text("File name") },
-+        supportingText = { Text("Use {title} {id} {channel} {date}. Keep {title} or {id}.") },
-+        singleLine = true,
-+        modifier = Modifier.fillMaxWidth(),
-+      )
-+      Toggle("Embed thumbnail", "thumbnail", DownloadSettings.flag(context, "thumbnail", false))
-+      Toggle("Embed chapters", "chapters", DownloadSettings.flag(context, "chapters", true))
-+      Toggle("Embed details (title, artist)", "metadata", DownloadSettings.flag(context, "metadata", true))
-+      Toggle("Remove sponsor segments (SponsorBlock)", "sponsorblock", DownloadSettings.flag(context, "sponsorblock", false))
-+      FolderChoice("Video folder", "video_folder", DownloadSettings.videoFolder(context))
-+      FolderChoice("Audio folder", "audio_folder", DownloadSettings.audioFolder(context))
-+    }
-+  }
-+}
-+
-+@Serializable
-+object TempFilesScreen : Screen {
-+  @Composable
-+  override fun Content() {
-+    val context = LocalContext.current
-+    val queue by DownloadQueue.items.collectAsState()
-+    val busy = queue.any { it.state == DownloadState.Running }
-+    var version by remember { mutableStateOf(0) }
-+    val work = File(context.cacheDir, "downloads")
-+    val size = remember(version) { work.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
-+    Page("Temporary files") {
-+      Text("${size / 1_048_576} MB of unfinished download pieces", style = MaterialTheme.typography.titleMedium)
-+      Text("Paused downloads start over after clearing. Finished files are never removed.")
-+      Button(
-+        enabled = !busy && size > 0,
-+        onClick = {
-+          work.deleteRecursively()
-+          version++
-+        },
-+      ) { Text(if (busy) "Download running" else "Clear") }
-+    }
-+  }
-+}
-+
-+@Serializable
-+object SoftwareUpdateScreen : Screen {
-+  @Composable
-+  override fun Content() {
-+    val context = LocalContext.current
-+    val scope = rememberCoroutineScope()
-+    var engine by remember { mutableStateOf("Checking…") }
-+    var updating by remember { mutableStateOf(false) }
-+    var result by remember { mutableStateOf("") }
-+    LaunchedEffect(Unit) {
-+      engine =
-+        withContext(Dispatchers.IO) {
-+          runCatching {
-+            Engine.init(context)
-+            YoutubeDL.getInstance().versionName(context) ?: "Built in"
-+          }.getOrDefault("Unavailable")
-+        }
-+    }
-+    val details =
-+      listOf(
-+        "Version" to BuildConfig.VERSION_NAME,
-+        "Search" to "NewPipe Extractor 0.27.1",
-+        "yt-dlp" to engine,
-+        "Runtimes" to "Python and FFmpeg (youtubedl-android 0.18.1)",
-+        "Model" to "${Build.MANUFACTURER} ${Build.MODEL}",
-+        "Android" to "${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}",
-+        "Architecture" to Build.SUPPORTED_ABIS.joinToString(),
-+      )
-+    fun open(path: String) {
-+      context.startActivity(Intent(Intent.ACTION_VIEW, (BuildConfig.REPO_URL + path).toUri()))
-+    }
-+    Page("Software update") {
-+      details.forEach { (name, value) ->
-+        Column {
-+          Text(name, style = MaterialTheme.typography.labelMedium)
-+          Text(value)
-+        }
-+      }
-+      Button(
-+        enabled = !updating,
-+        modifier = Modifier.fillMaxWidth(),
-+        onClick = {
-+          updating = true
-+          result = ""
-+          scope.launch {
-+            result =
-+              withContext(Dispatchers.IO) {
-+                runCatching {
-+                  Engine.init(context)
-+                  YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
-+                  engine = YoutubeDL.getInstance().versionName(context) ?: "Built in"
-+                  "yt-dlp is up to date"
-+                }.getOrElse { "Update failed: ${it.message}" }
-+              }
-+            updating = false
-+          }
-+        },
-+      ) { Text(if (updating) "Updating…" else "Update yt-dlp") }
-+      if (result.isNotEmpty()) Text(result)
-+      Button(onClick = { open("/actions") }, modifier = Modifier.fillMaxWidth()) { Text("Builds") }
-+      OutlinedButton(onClick = { open("/releases") }, modifier = Modifier.fillMaxWidth()) { Text("Releases") }
-+      OutlinedButton(onClick = { open("/issues") }, modifier = Modifier.fillMaxWidth()) { Text("Report a problem") }
-+      OutlinedButton(onClick = { open("/commits") }, modifier = Modifier.fillMaxWidth()) { Text("Changelog") }
-+      OutlinedButton(
-+        modifier = Modifier.fillMaxWidth(),
-+        onClick = {
-+          val text = details.joinToString("\n") { "${it.first}: ${it.second}" }
-+          context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Info", text))
-+        },
-+      ) { Text("Copy all") }
-+    }
-+  }
-+}
-diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
-new file mode 100644
-index 0000000..57a3666
---- /dev/null
-+++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
-@@ -0,0 +1,384 @@
-+package app.aryan447.mpvium.download
-+
-+import kotlinx.coroutines.withContext
-+import kotlinx.coroutines.Dispatchers
-+import androidx.compose.ui.layout.ContentScale
-+import androidx.compose.ui.graphics.asImageBitmap
-+import androidx.compose.ui.graphics.ImageBitmap
-+import androidx.compose.ui.Alignment
-+import androidx.compose.runtime.produceState
-+import androidx.compose.material3.IconButton
-+import androidx.compose.material3.Icon
-+import androidx.compose.material.icons.filled.Search
-+import androidx.compose.material.icons.filled.Download
-+import androidx.compose.material.icons.filled.ContentPaste
-+import androidx.compose.material.icons.filled.Close
-+import androidx.compose.material.icons.Icons
-+import androidx.compose.foundation.layout.width
-+import androidx.compose.foundation.layout.height
-+import androidx.compose.foundation.layout.Box
-+import androidx.compose.foundation.background
-+import androidx.compose.foundation.Image
-+import android.graphics.BitmapFactory
-+import android.Manifest
-+import android.content.ClipboardManager
-+import android.os.Build
-+import androidx.activity.compose.rememberLauncherForActivityResult
-+import androidx.activity.result.contract.ActivityResultContracts
-+import androidx.compose.foundation.clickable
-+import androidx.compose.foundation.horizontalScroll
-+import androidx.compose.foundation.layout.Arrangement
-+import androidx.compose.foundation.layout.Column
-+import androidx.compose.foundation.layout.PaddingValues
-+import androidx.compose.foundation.layout.Row
-+import androidx.compose.foundation.layout.fillMaxSize
-+import androidx.compose.foundation.layout.fillMaxWidth
-+import androidx.compose.foundation.layout.padding
-+import androidx.compose.foundation.layout.statusBarsPadding
-+import androidx.compose.foundation.lazy.LazyColumn
-+import androidx.compose.foundation.lazy.items
-+import androidx.compose.foundation.rememberScrollState
-+import androidx.compose.foundation.shape.RoundedCornerShape
-+import androidx.compose.foundation.text.KeyboardActions
-+import androidx.compose.foundation.text.KeyboardOptions
-+import androidx.compose.material3.Button
-+import androidx.compose.material3.Checkbox
-+import androidx.compose.material3.CircularProgressIndicator
-+import androidx.compose.material3.FilterChip
-+import androidx.compose.material3.LinearProgressIndicator
-+import androidx.compose.material3.MaterialTheme
-+import androidx.compose.material3.OutlinedButton
-+import androidx.compose.material3.OutlinedTextField
-+import androidx.compose.material3.Surface
-+import androidx.compose.material3.Text
-+import androidx.compose.material3.TextButton
-+import androidx.compose.runtime.Composable
-+import androidx.compose.runtime.LaunchedEffect
-+import androidx.compose.runtime.collectAsState
-+import androidx.compose.runtime.getValue
-+import androidx.compose.runtime.mutableStateOf
-+import androidx.compose.runtime.remember
-+import androidx.compose.runtime.saveable.rememberSaveable
-+import androidx.compose.runtime.setValue
-+import androidx.compose.ui.Modifier
-+import androidx.compose.ui.platform.LocalContext
-+import androidx.compose.ui.text.input.ImeAction
-+import androidx.compose.ui.unit.dp
-+import app.aryan447.mpvium.ui.browser.LocalNavigationBarHeight
-+import app.aryan447.mpvium.utils.media.YouTubeExtractor
-+import app.aryan447.mpvium.utils.media.YouTubePlaylistEntry
-+import kotlinx.coroutines.launch
-+import java.net.URL
-+
-+@Composable
-+private fun TabList(title: String, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
-+  LazyColumn(
-+    modifier = Modifier.fillMaxSize().statusBarsPadding(),
-+    contentPadding =
-+      PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = LocalNavigationBarHeight.current + 24.dp),
-+    verticalArrangement = Arrangement.spacedBy(10.dp),
-+  ) {
-+    item { Text(title, style = MaterialTheme.typography.headlineSmall) }
-+    content()
-+  }
-+}
-+
-+@Composable
-+private fun Card(onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-+  Surface(
-+    modifier = Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-+    shape = RoundedCornerShape(18.dp),
-+    color = MaterialTheme.colorScheme.surfaceContainer,
-+  ) {
-+    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
-+  }
-+}
-+
-+/** A small remote picture, loaded without an image library. */
-+@Composable
-+private fun Thumbnail(url: String?) {
-+  val image by produceState<ImageBitmap?>(null, url) {
-+    value =
-+      if (url == null) {
-+        null
-+      } else {
-+        withContext(Dispatchers.IO) {
-+          runCatching {
-+            URL(url).openStream().use { stream ->
-+              BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 2 })
-+                ?.asImageBitmap()
-+            }
-+          }.getOrNull()
-+        }
-+      }
-+  }
-+  Box(Modifier.width(112.dp).height(63.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
-+    image?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
-+  }
-+}
-+
-+private fun length(seconds: Long) =
-+  if (seconds <= 0) "" else if (seconds >= 3600) {
-+    "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
-+  } else {
-+    "%d:%02d".format(seconds / 60, seconds % 60)
-+  }
-+
-+private val QUALITIES = listOf(0, 2160, 1440, 1080, 720, 480, 360)
-+
-+/** Search bar, results, and batch download with one choice of video or audio. */
-+@Composable
-+fun HomeTab() {
-+  val context = LocalContext.current
-+  val clipboard = context.getSystemService(ClipboardManager::class.java)
-+  val queue by DownloadQueue.items.collectAsState()
-+  var audioOnly by rememberSaveable { mutableStateOf(false) }
-+  var height by rememberSaveable { mutableStateOf(1080) }
-+  var showSkipped by remember { mutableStateOf(false) }
-+  val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-+  LaunchedEffect(Unit) { DownloadQueue.load(context) }
-+  val saved = remember(HomeState.results, queue) { DownloadSettings.downloadedNames(context) }
-+  val queued = queue.filter { it.state != DownloadState.Failed }.mapNotNull { it.option.pageUrl }.toSet()
-+  val (done, fresh) =
-+    HomeState.results.partition { entry ->
-+      val base = DownloadSettings.fileBase(entry.title)
-+      saved.any { base in it }
-+    }
-+  val waiting = fresh.filter { it.url !in queued }
-+
-+  fun submit() {
-+    val text = HomeState.input.trim()
-+    if (text.isEmpty() || HomeState.loading) return
-+    HomeState.results = emptyList()
-+    HomeState.selected = emptySet()
-+    HomeState.selecting = false
-+    HomeState.message = ""
-+    HomeState.loading = true
-+    HomeState.scope.launch {
-+      runCatching {
-+        when {
-+          YouTubeExtractor.isPlaylistOnlyUrl(text) ->
-+            YouTubeExtractor.playlistPages(text).collect { page -> HomeState.results = HomeState.results + page.entries }
-+          // Single links, YouTube or any other site, go straight to the engine.
-+          text.startsWith("http") -> HomeState.results = listOf(YouTubePlaylistEntry(url = text, title = text))
-+          else -> HomeState.results = YouTubeExtractor.search(text).getOrThrow()
-+        }
-+        if (HomeState.results.isEmpty()) HomeState.message = "Nothing found"
-+      }.onFailure { HomeState.message = "Could not load: ${it.message}" }
-+      HomeState.loading = false
-+    }
-+  }
-+
-+  fun download(entries: List<YouTubePlaylistEntry>) {
-+    if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-+    entries.forEach {
-+      DownloadQueue.add(
-+        context,
-+        DownloadOption(it.title, it.url, audioOnly, height),
-+      )
-+    }
-+    HomeState.message = "${entries.size} added to Queue"
-+  }
-+
-+  TabList("Home") {
-+    item {
-+      OutlinedTextField(
-+        value = HomeState.input,
-+        onValueChange = { HomeState.input = it },
-+        placeholder = { Text("Search or insert URL") },
-+        singleLine = true,
-+        shape = RoundedCornerShape(28.dp),
-+        leadingIcon = { IconButton(onClick = { submit() }) { Icon(Icons.Filled.Search, "Search") } },
-+        trailingIcon = {
-+          IconButton(
-+            onClick = {
-+              if (HomeState.input.isEmpty()) {
-+                HomeState.input = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-+                submit()
-+              } else {
-+                HomeState.input = ""
-+                HomeState.results = emptyList()
-+                HomeState.message = ""
-+              }
-+            },
-+          ) {
-+            if (HomeState.input.isEmpty()) Icon(Icons.Filled.ContentPaste, "Paste") else Icon(Icons.Filled.Close, "Clear")
-+          }
-+        },
-+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-+        keyboardActions = KeyboardActions(onSearch = { submit() }),
-+        modifier = Modifier.fillMaxWidth(),
-+      )
-+    }
-+    item {
-+      Card {
-+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+          FilterChip(selected = !audioOnly, onClick = { audioOnly = false }, label = { Text("Video") })
-+          FilterChip(selected = audioOnly, onClick = { audioOnly = true }, label = { Text("Audio") })
-+          if (!audioOnly) {
-+            QUALITIES.forEach { q ->
-+              FilterChip(selected = height == q, onClick = { height = q }, label = { Text(if (q == 0) "Best" else "${q}p") })
-+            }
-+          }
-+        }
-+        if (audioOnly) {
-+          FolderChoice("Save audio to", "audio_folder", DownloadSettings.audioFolder(context))
-+        } else {
-+          FolderChoice("Save video to", "video_folder", DownloadSettings.videoFolder(context))
-+        }
-+      }
-+    }
-+    if (HomeState.loading) item { CircularProgressIndicator() }
-+    if (HomeState.message.isNotEmpty()) item { Text(HomeState.message) }
-+    if (HomeState.results.isNotEmpty()) {
-+      item {
-+        Row(verticalAlignment = Alignment.CenterVertically) {
-+          Text("${HomeState.results.size} links", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-+          Button(enabled = waiting.isNotEmpty() && !HomeState.loading, onClick = { download(waiting) }) {
-+            Text("Download all (${waiting.size})")
-+          }
-+        }
-+      }
-+      item {
-+        val shown = if (showSkipped) HomeState.results else fresh
-+        val urls = shown.map { it.url }.toSet()
-+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+          if (!HomeState.selecting) {
-+            OutlinedButton(onClick = { HomeState.selecting = true }) { Text("Select") }
-+          } else {
-+            val chosen = shown.filter { it.url in HomeState.selected }
-+            Button(
-+              enabled = chosen.isNotEmpty(),
-+              onClick = {
-+                download(chosen)
-+                HomeState.selecting = false
-+                HomeState.selected = emptySet()
-+              },
-+            ) { Text("Download ${chosen.size} selected") }
-+            OutlinedButton(onClick = { HomeState.selected = urls }) { Text("Select all") }
-+            OutlinedButton(onClick = { HomeState.selected = emptySet() }) { Text("Deselect all") }
-+            OutlinedButton(onClick = { HomeState.selected = urls - HomeState.selected }) { Text("Invert") }
-+            OutlinedButton(
-+              enabled = HomeState.selected.isNotEmpty(),
-+              onClick = {
-+                HomeState.results = HomeState.results.filterNot { it.url in HomeState.selected }
-+                HomeState.selected = emptySet()
-+              },
-+            ) { Text("Remove") }
-+            TextButton(
-+              onClick = {
-+                HomeState.selecting = false
-+                HomeState.selected = emptySet()
-+              },
-+            ) { Text("Done") }
-+          }
-+        }
-+      }
-+      if (done.isNotEmpty()) {
-+        item {
-+          Card {
-+            Row(verticalAlignment = Alignment.CenterVertically) {
-+              Text("${done.size} already downloaded, skipped", Modifier.weight(1f))
-+              TextButton(onClick = { showSkipped = !showSkipped }) { Text(if (showSkipped) "Hide" else "Show") }
-+            }
-+          }
-+        }
-+      }
-+      items(if (showSkipped) HomeState.results else fresh) { entry ->
-+        Card {
-+          Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-+            if (HomeState.selecting) {
-+              Checkbox(
-+                checked = entry.url in HomeState.selected,
-+                onCheckedChange = {
-+                  HomeState.selected =
-+                    if (it) HomeState.selected + entry.url else HomeState.selected - entry.url
-+                },
-+              )
-+            }
-+            Thumbnail(entry.thumbnailUrl)
-+            Column(Modifier.weight(1f)) {
-+              Text(entry.title, maxLines = 2, style = MaterialTheme.typography.titleSmall)
-+              Text(
-+                listOf(entry.uploader.orEmpty(), length(entry.durationSeconds)).filter { it.isNotEmpty() }.joinToString(" · "),
-+                style = MaterialTheme.typography.bodySmall,
-+              )
-+            }
-+            IconButton(enabled = entry.url !in queued, onClick = { download(listOf(entry)) }) {
-+              Icon(Icons.Filled.Download, "Download")
-+            }
-+          }
-+        }
-+      }
-+    }
-+  }
-+}
-+
-+@Composable
-+fun QueueTab() {
-+  val context = LocalContext.current
-+  val items by DownloadQueue.items.collectAsState()
-+  var shown by rememberSaveable { mutableStateOf(DownloadState.Running) }
-+  LaunchedEffect(Unit) { DownloadQueue.load(context) }
-+  TabList("Queue") {
-+    item {
-+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+        DownloadState.entries.forEach { state ->
-+          FilterChip(
-+            selected = shown == state,
-+            onClick = { shown = state },
-+            label = { Text("${state.name} · ${items.count { it.state == state }}") },
-+          )
-+        }
-+      }
-+    }
-+    item {
-+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-+        fun inState(vararg states: DownloadState) = items.filter { it.state in states }
-+        OutlinedButton(
-+          onClick = {
-+            inState(DownloadState.Waiting, DownloadState.Running).forEach { DownloadQueue.pause(context, it) }
-+          },
-+        ) { Text("Pause all") }
-+        OutlinedButton(
-+          onClick = {
-+            inState(DownloadState.Failed, DownloadState.Paused).forEach { DownloadQueue.retry(context, it.id) }
-+          },
-+        ) { Text("Resume / retry all") }
-+        OutlinedButton(
-+          onClick = { inState(DownloadState.Waiting).forEach { DownloadQueue.cancel(context, it) } },
-+        ) { Text("Clear waiting") }
-+        OutlinedButton(
-+          onClick = { inState(DownloadState.Failed).forEach { DownloadQueue.cancel(context, it) } },
-+        ) { Text("Clear failed") }
-+        OutlinedButton(
-+          onClick = { inState(DownloadState.Saved).forEach { DownloadQueue.cancel(context, it) } },
-+        ) { Text("Clear saved") }
-+      }
-+    }
-+    val list = items.filter { it.state == shown }
-+    if (list.isEmpty()) item { Text("Nothing here") }
-+    items(list, key = { it.id }) { item ->
-+      Card {
-+        Text(item.option.title, style = MaterialTheme.typography.titleSmall)
-+        Text("${item.option.label} · ${item.message}", style = MaterialTheme.typography.bodySmall)
-+        if (item.state == DownloadState.Running) {
-+          LinearProgressIndicator(progress = { item.percent / 100f }, modifier = Modifier.fillMaxWidth())
-+        }
-+        Row {
-+          if (item.state == DownloadState.Failed || item.state == DownloadState.Paused) {
-+            TextButton(onClick = { DownloadQueue.retry(context, item.id) }) {
-+              Text(if (item.state == DownloadState.Paused) "Resume" else "Retry")
-+            }
-+          }
-+          if (item.state == DownloadState.Running || item.state == DownloadState.Waiting) {
-+            TextButton(onClick = { DownloadQueue.pause(context, item) }) { Text("Pause") }
-+          }
-+          TextButton(onClick = { DownloadQueue.cancel(context, item) }) {
-+            Text(if (item.state == DownloadState.Saved) "Clear" else "Cancel")
-+          }
-+        }
-+      }
-+    }
-+  }
-+}
-diff --git a/app/src/main/java/app/aryan447/mpvium/download/Engine.kt b/app/src/main/java/app/aryan447/mpvium/download/Engine.kt
-new file mode 100644
-index 0000000..2859ea2
---- /dev/null
-+++ b/app/src/main/java/app/aryan447/mpvium/download/Engine.kt
-@@ -0,0 +1,18 @@
-+package app.aryan447.mpvium.download
-+
-+import android.content.Context
-+import com.yausername.ffmpeg.FFmpeg
-+import com.yausername.youtubedl_android.YoutubeDL
-+
-+/** Unpacks yt-dlp and FFmpeg the first time they are needed. Call off the main thread. */
-+object Engine {
-+  private var ready = false
-+
-+  @Synchronized
-+  fun init(context: Context) {
-+    if (ready) return
-+    YoutubeDL.getInstance().init(context.applicationContext)
-+    FFmpeg.getInstance().init(context.applicationContext)
-+    ready = true
-+  }
-+}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/HomeState.kt b/app/src/main/java/app/aryan447/mpvium/download/HomeState.kt
 new file mode 100644
-index 0000000..42adb9b
+index 0000000..fee0f51
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/HomeState.kt
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,16 @@
 +package app.aryan447.mpvium.download
 +
 +import androidx.compose.runtime.getValue
@@ -1252,8 +73,360 @@ index 0000000..42adb9b
 +  var loading by mutableStateOf(false)
 +  var message by mutableStateOf("")
 +  var results by mutableStateOf(emptyList<YouTubePlaylistEntry>())
-+  var selecting by mutableStateOf(false)
-+  var selected by mutableStateOf(emptySet<String>())
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/download/HomeTab.kt b/app/src/main/java/app/aryan447/mpvium/download/HomeTab.kt
+new file mode 100644
+index 0000000..780ab6d
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/download/HomeTab.kt
+@@ -0,0 +1,254 @@
++package app.aryan447.mpvium.download
++
++import android.content.ClipboardManager
++import android.content.Context
++import android.content.Intent
++import android.graphics.BitmapFactory
++import android.net.Uri
++import android.widget.Toast
++import androidx.compose.foundation.Image
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.aspectRatio
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.statusBarsPadding
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.text.KeyboardActions
++import androidx.compose.foundation.text.KeyboardOptions
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Close
++import androidx.compose.material.icons.filled.ContentPaste
++import androidx.compose.material.icons.filled.DeleteSweep
++import androidx.compose.material.icons.filled.Download
++import androidx.compose.material.icons.filled.PlayArrow
++import androidx.compose.material.icons.filled.Search
++import androidx.compose.material3.CircularProgressIndicator
++import androidx.compose.material3.ExtendedFloatingActionButton
++import androidx.compose.material3.FilledIconButton
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.produceState
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.ImageBitmap
++import androidx.compose.ui.graphics.asImageBitmap
++import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.text.input.ImeAction
++import androidx.compose.ui.unit.dp
++import app.aryan447.mpvium.ui.browser.LocalNavigationBarHeight
++import app.aryan447.mpvium.ui.player.PlayerActivity
++import app.aryan447.mpvium.utils.media.YouTubeExtractor
++import app.aryan447.mpvium.utils.media.YouTubePlaylistEntry
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++import java.net.URL
++
++/** A small remote picture, loaded without an image library. */
++@Composable
++private fun Thumbnail(url: String?, modifier: Modifier = Modifier.width(112.dp).height(63.dp)) {
++  val image by produceState<ImageBitmap?>(null, url) {
++    value =
++      if (url == null) {
++        null
++      } else {
++        withContext(Dispatchers.IO) {
++          runCatching {
++            URL(url).openStream().use { stream ->
++              BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 2 })
++                ?.asImageBitmap()
++            }
++          }.getOrNull()
++        }
++      }
++  }
++  Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
++    image?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
++  }
++}
++
++private fun length(seconds: Long) =
++  if (seconds <= 0) "" else if (seconds >= 3600) {
++    "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
++  } else {
++    "%d:%02d".format(seconds / 60, seconds % 60)
++  }
++
++/** Plays a link in the app's own player. */
++private fun stream(context: Context, url: String) {
++  context.startActivity(
++    Intent(context, PlayerActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(url)),
++  )
++}
++
++/** Sends a link to the separate Hazel app, or lets the person pick another app. */
++private fun sendToHazel(context: Context, url: String) {
++  val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
++  runCatching { context.startActivity(Intent(share).setPackage("com.hazel.android")) }
++    .onFailure {
++      Toast.makeText(context, "Hazel was not found. Choose an app.", Toast.LENGTH_LONG).show()
++      context.startActivity(Intent.createChooser(share, "Send link"))
++    }
++}
++
++/** Search or paste a link, play it here, or send it to Hazel to download. */
++@Composable
++fun HomeTab() {
++  val context = LocalContext.current
++  val clipboard = context.getSystemService(ClipboardManager::class.java)
++  val prefs = remember { context.getSharedPreferences("home", Context.MODE_PRIVATE) }
++  var history by remember {
++    mutableStateOf(prefs.getString("history", "").orEmpty().split('\n').filter { it.isNotBlank() })
++  }
++
++  fun saveHistory(list: List<String>) {
++    history = list
++    prefs.edit().putString("history", list.joinToString("\n")).apply()
++  }
++
++  fun submit() {
++    val text = HomeState.input.trim()
++    if (text.isEmpty() || HomeState.loading) return
++    saveHistory((listOf(text) + history).distinct().take(8))
++    HomeState.results = emptyList()
++    HomeState.message = ""
++    HomeState.loading = true
++    HomeState.scope.launch {
++      runCatching {
++        when {
++          YouTubeExtractor.isPlaylistOnlyUrl(text) ->
++            YouTubeExtractor.playlistPages(text).collect { page -> HomeState.results = HomeState.results + page.entries }
++          text.startsWith("http") -> HomeState.results = listOf(YouTubePlaylistEntry(url = text, title = text))
++          else -> HomeState.results = YouTubeExtractor.search(text).getOrThrow()
++        }
++        if (HomeState.results.isEmpty()) HomeState.message = "Nothing found"
++      }.onFailure { HomeState.message = "Could not load: ${it.message}" }
++      HomeState.loading = false
++    }
++  }
++
++  Box(Modifier.fillMaxSize()) {
++    LazyColumn(
++      modifier = Modifier.fillMaxSize().statusBarsPadding(),
++      contentPadding =
++        PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = LocalNavigationBarHeight.current + 90.dp),
++      verticalArrangement = Arrangement.spacedBy(10.dp),
++    ) {
++      item { Text("Home", style = MaterialTheme.typography.headlineSmall) }
++      item {
++        OutlinedTextField(
++          value = HomeState.input,
++          onValueChange = { HomeState.input = it },
++          placeholder = { Text("Search or insert URL") },
++          singleLine = true,
++          shape = RoundedCornerShape(28.dp),
++          leadingIcon = { IconButton(onClick = { submit() }) { Icon(Icons.Filled.Search, "Search") } },
++          trailingIcon = {
++            if (HomeState.input.isEmpty()) {
++              IconButton(onClick = { saveHistory(emptyList()) }) {
++                Icon(Icons.Filled.DeleteSweep, "Clear search history")
++              }
++            } else {
++              IconButton(
++                onClick = {
++                  HomeState.input = ""
++                  HomeState.results = emptyList()
++                  HomeState.message = ""
++                },
++              ) { Icon(Icons.Filled.Close, "Clear") }
++            }
++          },
++          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
++          keyboardActions = KeyboardActions(onSearch = { submit() }),
++          modifier = Modifier.fillMaxWidth(),
++        )
++      }
++      if (HomeState.results.isEmpty() && !HomeState.loading) {
++        items(history) { past ->
++          Surface(
++            modifier =
++              Modifier.fillMaxWidth().clickable {
++                HomeState.input = past
++                submit()
++              },
++            shape = RoundedCornerShape(18.dp),
++            color = MaterialTheme.colorScheme.surfaceContainer,
++          ) { Text(past, Modifier.padding(14.dp), maxLines = 1) }
++        }
++      }
++      if (HomeState.loading) item { CircularProgressIndicator() }
++      if (HomeState.message.isNotEmpty()) item { Text(HomeState.message) }
++      items(HomeState.results) { entry ->
++        Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
++          Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clickable { stream(context, entry.url) }) {
++              Thumbnail(entry.thumbnailUrl, Modifier.fillMaxSize())
++              FilledIconButton(
++                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
++                onClick = { stream(context, entry.url) },
++              ) { Icon(Icons.Filled.PlayArrow, "Play online") }
++            }
++            Row(verticalAlignment = Alignment.CenterVertically) {
++              Column(Modifier.weight(1f)) {
++                Text(entry.title, maxLines = 2, style = MaterialTheme.typography.titleSmall)
++                Text(
++                  listOf(entry.uploader.orEmpty(), length(entry.durationSeconds))
++                    .filter { it.isNotEmpty() }
++                    .joinToString(" · "),
++                  style = MaterialTheme.typography.bodySmall,
++                )
++              }
++              IconButton(onClick = { sendToHazel(context, entry.url) }) {
++                Icon(Icons.Filled.Download, "Download with Hazel")
++              }
++            }
++          }
++        }
++      }
++    }
++
++    ExtendedFloatingActionButton(
++      modifier =
++        Modifier.align(Alignment.BottomStart)
++          .padding(start = 16.dp, bottom = LocalNavigationBarHeight.current + 16.dp),
++      onClick = {
++        val link = HomeState.input.trim()
++        if (HomeState.results.isNotEmpty() && YouTubeExtractor.isPlaylistOnlyUrl(link)) {
++          sendToHazel(context, link)
++        } else {
++          HomeState.input = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
++          submit()
++        }
++      },
++      icon = {
++        val playlist = HomeState.results.isNotEmpty() && YouTubeExtractor.isPlaylistOnlyUrl(HomeState.input.trim())
++        Icon(if (playlist) Icons.Filled.Download else Icons.Filled.ContentPaste, null)
++      },
++      text = {
++        val playlist = HomeState.results.isNotEmpty() && YouTubeExtractor.isPlaylistOnlyUrl(HomeState.input.trim())
++        Text(if (playlist) "Download all in Hazel" else "Paste")
++      },
++    )
++  }
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/download/SoftwareUpdateScreen.kt b/app/src/main/java/app/aryan447/mpvium/download/SoftwareUpdateScreen.kt
+new file mode 100644
+index 0000000..b143158
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/download/SoftwareUpdateScreen.kt
+@@ -0,0 +1,88 @@
++package app.aryan447.mpvium.download
++
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.content.Intent
++import android.os.Build
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.automirrored.filled.ArrowBack
++import androidx.compose.material3.Button
++import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.material3.TopAppBar
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.unit.dp
++import androidx.core.net.toUri
++import app.aryan447.mpvium.BuildConfig
++import app.aryan447.mpvium.presentation.Screen
++import app.aryan447.mpvium.ui.utils.LocalBackStack
++import kotlinx.serialization.Serializable
++
++@Serializable
++object SoftwareUpdateScreen : Screen {
++  @OptIn(ExperimentalMaterial3Api::class)
++  @Composable
++  override fun Content() {
++    val context = LocalContext.current
++    val backstack = LocalBackStack.current
++    val details =
++      listOf(
++        "Version" to BuildConfig.VERSION_NAME,
++        "Model" to "${Build.MANUFACTURER} ${Build.MODEL}",
++        "Android" to "${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}",
++        "Architecture" to Build.SUPPORTED_ABIS.joinToString(),
++      )
++    fun open(path: String) {
++      context.startActivity(Intent(Intent.ACTION_VIEW, (BuildConfig.REPO_URL + path).toUri()))
++    }
++    Scaffold(
++      topBar = {
++        TopAppBar(
++          title = { Text("Software update") },
++          navigationIcon = {
++            IconButton(onClick = { backstack.removeLastOrNull() }) {
++              Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
++            }
++          },
++        )
++      },
++    ) { padding ->
++      Column(
++        Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
++        verticalArrangement = Arrangement.spacedBy(12.dp),
++      ) {
++        details.forEach { (name, value) ->
++          Column {
++            Text(name, style = MaterialTheme.typography.labelMedium)
++            Text(value)
++          }
++        }
++        Button(onClick = { open("/actions") }, modifier = Modifier.fillMaxWidth()) { Text("Builds") }
++        OutlinedButton(onClick = { open("/releases") }, modifier = Modifier.fillMaxWidth()) { Text("Releases") }
++        OutlinedButton(onClick = { open("/issues") }, modifier = Modifier.fillMaxWidth()) { Text("Report a problem") }
++        OutlinedButton(onClick = { open("/commits") }, modifier = Modifier.fillMaxWidth()) { Text("Changelog") }
++        OutlinedButton(
++          modifier = Modifier.fillMaxWidth(),
++          onClick = {
++            val text = details.joinToString("\n") { "${it.first}: ${it.second}" }
++            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Info", text))
++          },
++        ) { Text("Copy all") }
++      }
++    }
++  }
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt
 index b2047d9..e439d09 100644
@@ -1269,7 +442,7 @@ index b2047d9..e439d09 100644
    val customScriptButtons = preferenceStore.getString("custom_script_buttons", "[]")
  }
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/AppearancePreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/AppearancePreferences.kt
-index 0039a44..e399a68 100644
+index 0039a44..fb8a884 100644
 --- a/app/src/main/java/app/aryan447/mpvium/preferences/AppearancePreferences.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/preferences/AppearancePreferences.kt
 @@ -20,7 +20,7 @@ class AppearancePreferences(
@@ -1302,22 +475,26 @@ index 0039a44..e399a68 100644
    val showNetworkThumbnails = preferenceStore.getBoolean("show_network_thumbnails", false)
    val showDetailPoster = preferenceStore.getBoolean("show_detail_poster", true)
    val showPosterRatings = preferenceStore.getBoolean("show_poster_ratings", false)
-@@ -102,7 +103,7 @@ class AppearancePreferences(
-   val showMoviesSection = preferenceStore.getBoolean("show_movies_section", false)
-   val showFoldersSection = preferenceStore.getBoolean("show_folders_section", true)
+@@ -104,8 +105,8 @@ class AppearancePreferences(
    val seekbarStyle = preferenceStore.getEnum("seekbar_style", SeekbarStyle.Wavy)
--  val modernSeekbarStyle = preferenceStore.getEnum("modern_seekbar_style", SeekbarStyle.Standard)
-+  val modernSeekbarStyle = preferenceStore.getEnum("modern_seekbar_style", SeekbarStyle.Glow)
+   val modernSeekbarStyle = preferenceStore.getEnum("modern_seekbar_style", SeekbarStyle.Standard)
    val chaptersInSeekbar = preferenceStore.getBoolean("chapters_in_seekbar", false)
-   val volumeSliderStyle = preferenceStore.getEnum("volume_slider_style", SeekbarStyle.Standard)
-   val brightnessSliderStyle = preferenceStore.getEnum("brightness_slider_style", SeekbarStyle.Standard)
-@@ -142,13 +143,13 @@ class AppearancePreferences(
-   val modernActionControls =
+-  val volumeSliderStyle = preferenceStore.getEnum("volume_slider_style", SeekbarStyle.Standard)
+-  val brightnessSliderStyle = preferenceStore.getEnum("brightness_slider_style", SeekbarStyle.Standard)
++  val volumeSliderStyle = preferenceStore.getEnum("volume_slider_style", SeekbarStyle.Thick)
++  val brightnessSliderStyle = preferenceStore.getEnum("brightness_slider_style", SeekbarStyle.Thick)
+ 
+   val topLeftControls =
      preferenceStore.getString(
-       "modern_action_controls",
--      "SUBTITLES,AUDIO_TRACK,EXPLAIN,MORE_OPTIONS",
-+      "SUBTITLES,PLAYBACK_SPEED,CUSTOM_SKIP,MORE_OPTIONS",
+@@ -140,15 +141,12 @@ class AppearancePreferences(
      )
+ 
+   val modernActionControls =
+-    preferenceStore.getString(
+-      "modern_action_controls",
+-      "SUBTITLES,AUDIO_TRACK,EXPLAIN,MORE_OPTIONS",
+-    )
++    preferenceStore.getString("modern_action_controls", "SUBTITLES,PLAYBACK_SPEED,PLAYLIST,MORE_OPTIONS")
  
    val modernTopLeftControls =
      preferenceStore.getString(
@@ -1328,10 +505,15 @@ index 0039a44..e399a68 100644
  
    fun selectTheme(theme: AppTheme) {
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/AudioPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/AudioPreferences.kt
-index 0985fb1..0725720 100644
+index 0985fb1..2204832 100644
 --- a/app/src/main/java/app/aryan447/mpvium/preferences/AudioPreferences.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/preferences/AudioPreferences.kt
-@@ -17,7 +17,7 @@ class AudioPreferences(
+@@ -13,11 +13,11 @@ class AudioPreferences(
+   val audioPitchCorrection = preferenceStore.getBoolean("audio_pitch_correction", true)
+   val audioChannels = preferenceStore.getEnum("audio_channels", AudioChannels.AutoSafe)
+   val volumeBoostCap = preferenceStore.getInt("audio_volume_boost_cap", 30)
+-  val volumeStep = preferenceStore.getInt("audio_volume_step", 1)
++  val volumeStep = preferenceStore.getInt("audio_volume_step", 2)
    val volumeMinLimit = preferenceStore.getInt("audio_volume_min_limit", 0)
    val volumeMaxLimit = preferenceStore.getInt("audio_volume_max_limit", 100)
    val automaticBackgroundPlayback = preferenceStore.getBoolean("automatic_background_playback", false)
@@ -1341,7 +523,7 @@ index 0985fb1..0725720 100644
  }
  
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/BrowserPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/BrowserPreferences.kt
-index cdbc39d..5816ac0 100644
+index cdbc39d..fc6d494 100644
 --- a/app/src/main/java/app/aryan447/mpvium/preferences/BrowserPreferences.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/preferences/BrowserPreferences.kt
 @@ -11,11 +11,11 @@ class BrowserPreferences(
@@ -1358,7 +540,14 @@ index cdbc39d..5816ac0 100644
    val videoSortOrder = preferenceStore.getEnum("video_sort_order", SortOrder.Ascending)
  
    val folderViewMode = preferenceStore.getEnum("folder_view_mode", FolderViewMode.AlbumView)
-@@ -48,12 +48,12 @@ class BrowserPreferences(
+@@ -42,18 +42,18 @@ class BrowserPreferences(
+   val layoutFolders = preferenceStore.getEnum("layout_folders", MediaLayoutMode.LIST)
+   val layoutAudio = preferenceStore.getEnum("layout_audio", MediaLayoutMode.GRID)
+   val mediaLayoutMode = layoutFolders
+-  val compactFolders = preferenceStore.getBoolean("compact_folders", false)
++  val compactFolders = preferenceStore.getBoolean("compact_folders", true)
+ 
+   // Visibility preferences for folder card chips
    val showTotalVideosChip = preferenceStore.getBoolean("show_total_videos_chip", true)
    // Metadata-dependent chips (disabled by default for better performance)
    val showTotalDurationChip = preferenceStore.getBoolean("show_total_duration_chip", false)
@@ -1460,7 +649,7 @@ index 2329b54..90e5806 100644
  
    data class ImportStats(
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
-index 10b8eef..b1389bb 100644
+index 10b8eef..94e7147 100644
 --- a/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/preferences/SubtitlesPreferences.kt
 @@ -20,11 +20,11 @@ class SubtitlesPreferences(
@@ -1478,7 +667,7 @@ index 10b8eef..b1389bb 100644
  
    val textColor = preferenceStore.getInt("sub_color_text", Color.White.toArgb())
  
-@@ -36,7 +36,7 @@ class SubtitlesPreferences(
+@@ -36,16 +36,23 @@ class SubtitlesPreferences(
  
    val justification = preferenceStore.getEnum("sub_justify", SubtitleJustification.Auto)
    val subPos = preferenceStore.getInt("sub_pos", 100)
@@ -1487,12 +676,13 @@ index 10b8eef..b1389bb 100644
    val autoPositionAboveSeekbar = preferenceStore.getBoolean("sub_auto_position_above_seekbar", true)
    val muteAwareCaptions = preferenceStore.getBoolean("sub_mute_aware_captions", false)
    val subtitleScope = preferenceStore.getEnum("sub_scope", SubtitleScope.PER_TITLE)
-@@ -44,8 +44,15 @@ class SubtitlesPreferences(
+ 
    // Single-line scrolling mode. Separate from the original style settings above.
    val flowMode = preferenceStore.getBoolean("sub_flow_mode", false)
-   val flowTextSize = preferenceStore.getInt("sub_flow_text_size", 18)
+-  val flowTextSize = preferenceStore.getInt("sub_flow_text_size", 18)
 -  val flowTextColor = preferenceStore.getInt("sub_flow_text_color", 0xFFFFD700.toInt())
 -  val flowBottomPercent = preferenceStore.getInt("sub_flow_bottom_percent", 8)
++  val flowTextSize = preferenceStore.getInt("sub_flow_text_size", 13)
 +  val flowTextColor = preferenceStore.getInt("sub_flow_text_color", 0xFFFFD54F.toInt())
 +  val flowBottomPercent = preferenceStore.getInt("sub_flow_bottom_percent", 30)
 +  val flowVerticalPercent = preferenceStore.getInt("sub_flow_vertical_percent", 30)
@@ -1619,7 +809,7 @@ index 467d404..87406cb 100644
    }
  }
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt
-index dfad6a4..a827e42 100644
+index dfad6a4..b8fa418 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt
 @@ -79,14 +79,12 @@ import androidx.compose.ui.semantics.Role
@@ -1699,7 +889,7 @@ index dfad6a4..a827e42 100644
                (
                  fadeIn(animationSpec = enterEffects) +
                    scaleIn(initialScale = 0.94f, animationSpec = enterSpatial)
-@@ -431,14 +412,13 @@ object MainScreen : Screen {
+@@ -431,14 +412,12 @@ object MainScreen : Screen {
                LocalNavigationBarHeight provides fabBottomPadding
              ) {
                when (targetTab) {
@@ -1711,7 +901,6 @@ index dfad6a4..a827e42 100644
 -                5 -> PlaylistScreen.Content()
 +                0 -> app.aryan447.mpvium.download.HomeTab()
 +                1 -> AudioScreen.Content()
-+                2 -> app.aryan447.mpvium.download.QueueTab()
                  6 -> AudioScreen.Content()
 -                else -> TitlesScreen().Content()
 +                5 -> PlaylistScreen.Content()
@@ -1720,7 +909,7 @@ index dfad6a4..a827e42 100644
                }
              }
            }
-@@ -741,7 +721,7 @@ internal fun MainBottomBarPreviewLayout(
+@@ -741,7 +720,7 @@ internal fun MainBottomBarPreviewLayout(
  private fun MainBottomBarFiveTabsPillAlwaysPreview() {
    MaterialTheme {
      MainBottomBarPreviewLayout(
@@ -1729,7 +918,7 @@ index dfad6a4..a827e42 100644
        selectedCanonicalIndex = 5,
        labelMode = BottomNavLabels.Always,
        pillNavigationBar = true,
-@@ -754,7 +734,7 @@ private fun MainBottomBarFiveTabsPillAlwaysPreview() {
+@@ -754,7 +733,7 @@ private fun MainBottomBarFiveTabsPillAlwaysPreview() {
  private fun MainBottomBarFiveTabsPillSelectedPreview() {
    MaterialTheme {
      MainBottomBarPreviewLayout(
@@ -1738,7 +927,7 @@ index dfad6a4..a827e42 100644
        selectedCanonicalIndex = 5,
        labelMode = BottomNavLabels.Selected,
        pillNavigationBar = true,
-@@ -767,7 +747,7 @@ private fun MainBottomBarFiveTabsPillSelectedPreview() {
+@@ -767,7 +746,7 @@ private fun MainBottomBarFiveTabsPillSelectedPreview() {
  private fun MainBottomBarFiveTabsPillNeverPreview() {
    MaterialTheme {
      MainBottomBarPreviewLayout(
@@ -1747,7 +936,7 @@ index dfad6a4..a827e42 100644
        selectedCanonicalIndex = 5,
        labelMode = BottomNavLabels.Never,
        pillNavigationBar = true,
-@@ -780,7 +760,7 @@ private fun MainBottomBarFiveTabsPillNeverPreview() {
+@@ -780,7 +759,7 @@ private fun MainBottomBarFiveTabsPillNeverPreview() {
  private fun MainBottomBarFiveTabsWidePillSelectedPreview() {
    MaterialTheme {
      MainBottomBarPreviewLayout(
@@ -1756,7 +945,7 @@ index dfad6a4..a827e42 100644
        selectedCanonicalIndex = 1,
        labelMode = BottomNavLabels.Selected,
        pillNavigationBar = true,
-@@ -793,7 +773,7 @@ private fun MainBottomBarFiveTabsWidePillSelectedPreview() {
+@@ -793,7 +772,7 @@ private fun MainBottomBarFiveTabsWidePillSelectedPreview() {
  private fun MainBottomBarFiveTabsStandardAlwaysPreview() {
    MaterialTheme {
      MainBottomBarPreviewLayout(
@@ -1766,7 +955,7 @@ index dfad6a4..a827e42 100644
        labelMode = BottomNavLabels.Always,
        pillNavigationBar = false,
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt
-index 84a9b8d..6c57b4e 100644
+index 84a9b8d..71de3d1 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt
 @@ -1,5 +1,8 @@
@@ -1807,7 +996,7 @@ index 84a9b8d..6c57b4e 100644
 -      return filtered.ifEmpty { listOf(HOME, TITLES, FOLDERS, LIBRARY, PLAYLISTS) }
 -    }
 +    /** Fixed bottom bar: Home, Gallery, Folders, Queue and Library. */
-+    fun visibleTabs(): List<MainTab> = listOf(HOME, TITLES, FOLDERS, MOVIES, LIBRARY)
++    fun visibleTabs(): List<MainTab> = listOf(HOME, TITLES, FOLDERS, LIBRARY)
    }
  }
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt b/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt
@@ -2662,7 +1851,7 @@ index 5c232f7..a681841 100644
              fontSize = 16.sp,
              fontWeight = FontWeight.Bold,
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt
-index 036a024..f88af14 100644
+index 036a024..2872be9 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/PreferencesScreen.kt
 @@ -1,5 +1,6 @@
@@ -2672,7 +1861,7 @@ index 036a024..f88af14 100644
  import androidx.annotation.StringRes
  import androidx.appcompat.app.AppCompatDelegate
  import androidx.compose.animation.AnimatedContent
-@@ -349,87 +350,44 @@ private fun rememberDashboardSections(isTv: Boolean = LocalIsTv.current): List<D
+@@ -349,88 +350,29 @@ private fun rememberDashboardSections(isTv: Boolean = LocalIsTv.current): List<D
    return remember(scheme, isTv) {
      listOf(
        DashboardSection(
@@ -2729,23 +1918,18 @@ index 036a024..f88af14 100644
 -      ),
 -      DashboardSection(
 -        titleRes = R.string.pref_section_library_media,
-+        titleRes = R.string.pref_downloads,
++        titleRes = R.string.pref_software,
          entries = listOf(
            DashboardEntry(
-             icon = Icons.Outlined.Folder,
+-            icon = Icons.Outlined.Folder,
 -            titleRes = R.string.pref_folders_title,
 -            summaryRes = R.string.pref_folders_summary,
 -            screen = FoldersPreferencesScreen,
 -            container = { scheme.secondaryContainer },
 -            content = { scheme.onSecondaryContainer },
-+            titleRes = R.string.pref_downloads,
-+            summaryRes = R.string.pref_downloads_summary,
-+            screen = app.aryan447.mpvium.download.DownloadSettingsScreen,
-+            container = { scheme.primaryContainer },
-+            content = { scheme.onPrimaryContainer },
-           ),
-           DashboardEntry(
-             icon = Icons.Outlined.Memory,
+-          ),
+-          DashboardEntry(
+-            icon = Icons.Outlined.Memory,
 -            titleRes = R.string.pref_decoder,
 -            summaryRes = R.string.pref_decoder_summary,
 -            screen = DecoderPreferencesScreen,
@@ -2757,29 +1941,25 @@ index 036a024..f88af14 100644
 -            titleRes = R.string.pref_subtitles,
 -            summaryRes = R.string.pref_subtitles_summary,
 -            screen = SubtitlesPreferencesScreen,
-+            titleRes = R.string.pref_temp,
-+            summaryRes = R.string.pref_temp_summary,
-+            screen = app.aryan447.mpvium.download.TempFilesScreen,
++            icon = Icons.Outlined.Info,
++            titleRes = R.string.pref_software,
++            summaryRes = R.string.pref_software_summary,
++            screen = app.aryan447.mpvium.download.SoftwareUpdateScreen,
              container = { scheme.primaryContainer },
              content = { scheme.onPrimaryContainer },
            ),
-           DashboardEntry(
+-          DashboardEntry(
 -            icon = Icons.Outlined.Audiotrack,
 -            titleRes = R.string.pref_audio,
 -            summaryRes = R.string.pref_audio_summary,
 -            screen = AudioPreferencesScreen,
 -            container = { scheme.secondaryContainer },
 -            content = { scheme.onSecondaryContainer },
-+            icon = Icons.Outlined.Info,
-+            titleRes = R.string.pref_software,
-+            summaryRes = R.string.pref_software_summary,
-+            screen = app.aryan447.mpvium.download.SoftwareUpdateScreen,
-+            container = { scheme.primaryContainer },
-+            content = { scheme.onPrimaryContainer },
-           ),
+-          ),
          ),
        ),
-@@ -908,3 +866,141 @@ private fun LanguagePickerSheet(
+       DashboardSection(
+@@ -908,3 +850,141 @@ private fun LanguagePickerSheet(
      }
    }
  }

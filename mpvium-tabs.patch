@@ -38,22 +38,22 @@ index f2c07da..3369d7a 100644
 +-dontwarn org.apache.commons.compress.**
 +-dontwarn com.fasterxml.jackson.**
 diff --git a/app/src/debug/res/values/strings.xml b/app/src/debug/res/values/strings.xml
-index 66abda4..25c9ef6 100644
+index 66abda4..c4dacc7 100644
 --- a/app/src/debug/res/values/strings.xml
 +++ b/app/src/debug/res/values/strings.xml
 @@ -1,3 +1,3 @@
  <resources>
 -    <string name="app_name" translatable="false">VYBE</string>
-+    <string name="app_name" translatable="false">ᴍᴘᴠʟᴄ</string>
++    <string name="app_name" translatable="false">MPVLC</string>
  </resources>
 diff --git a/app/src/github/res/values/strings.xml b/app/src/github/res/values/strings.xml
-index 66abda4..25c9ef6 100644
+index 66abda4..c4dacc7 100644
 --- a/app/src/github/res/values/strings.xml
 +++ b/app/src/github/res/values/strings.xml
 @@ -1,3 +1,3 @@
  <resources>
 -    <string name="app_name" translatable="false">VYBE</string>
-+    <string name="app_name" translatable="false">ᴍᴘᴠʟᴄ</string>
++    <string name="app_name" translatable="false">MPVLC</string>
  </resources>
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
 index c852a50..a01dda1 100644
@@ -119,10 +119,10 @@ index 0000000..c15b461
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
 new file mode 100644
-index 0000000..61faa4f
+index 0000000..4731a39
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,213 @@
 +package app.aryan447.mpvium.download
 +
 +import android.content.Context
@@ -187,6 +187,12 @@ index 0000000..61faa4f
 +
 +  fun add(context: Context, option: DownloadOption) {
 +    load(context)
++    val duplicate =
++      items.value.any {
++        it.option.pageUrl == option.pageUrl && it.option.audioOnly == option.audioOnly &&
++          it.state != DownloadState.Failed && it.state != DownloadState.Saved
++      }
++    if (duplicate) return
 +    val item = QueueItem(nextId++, option)
 +    items.update { it + item }
 +    save()
@@ -286,10 +292,18 @@ index 0000000..61faa4f
 +    request.addOption("--no-mtime")
 +    request.addOption("--continue")
 +    // A pasted link has no title yet, so the engine names that file.
-+    val name =
++    // Titles from a pasted link are unknown until the engine reads the page.
++    val title =
 +      if (option.title.startsWith("http")) "%(title).80B" else fileBase(option.title).replace("%", "%%")
-+    val suffix = if (choice(context, "name_template", "Title") == "Title") "" else " - %(uploader).40B"
-+    request.addOption("-o", "${work.absolutePath}/$name$suffix.%(ext)s")
++    val template = choice(context, "name_template", "{title}").takeIf { "{title}" in it || "{id}" in it } ?: "{title}"
++    val name =
++      template
++        .replace(Regex("[\\\\/%:*?\"<>|]"), "_")
++        .replace("{title}", title)
++        .replace("{id}", "%(id)s")
++        .replace("{channel}", "%(uploader).40B")
++        .replace("{date}", "%(upload_date)s")
++    request.addOption("-o", "${work.absolutePath}/$name.%(ext)s")
 +    if (option.audioOnly) {
 +      request.addOption("-f", "bestaudio/best")
 +      request.addOption("-x")
@@ -324,7 +338,7 @@ index 0000000..61faa4f
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
 new file mode 100644
-index 0000000..a9867f8
+index 0000000..c84aa8b
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
 @@ -0,0 +1,181 @@
@@ -451,7 +465,7 @@ index 0000000..a9867f8
 +      )
 +    return NotificationCompat.Builder(this, CHANNEL)
 +      .setSmallIcon(android.R.drawable.stat_sys_download)
-+      .setContentTitle("ᴍᴘᴠʟᴄ download")
++      .setContentTitle("MPVLC download")
 +      .setContentText(text)
 +      .setProgress(100, percent, false)
 +      .setOngoing(true)
@@ -511,10 +525,10 @@ index 0000000..a9867f8
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
 new file mode 100644
-index 0000000..01da315
+index 0000000..678199d
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,288 @@
 +package app.aryan447.mpvium.download
 +
 +import kotlinx.coroutines.withContext
@@ -552,6 +566,7 @@ index 0000000..01da315
 +import androidx.compose.material3.IconButton
 +import androidx.compose.material3.MaterialTheme
 +import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.OutlinedTextField
 +import androidx.compose.material3.Scaffold
 +import androidx.compose.material3.Switch
 +import androidx.compose.material3.Text
@@ -683,7 +698,18 @@ index 0000000..01da315
 +      Choice("Video container", "container", "mp4", listOf("mp4", "mkv", "webm"))
 +      Choice("Audio format", "audio_format", "m4a", listOf("m4a", "mp3", "opus"))
 +      Choice("Audio bitrate (kbps)", "bitrate", "Best", listOf("Best", "320", "256", "192", "128", "64"))
-+      Choice("File name", "name_template", "Title", listOf("Title", "Title - uploader"))
++      var template by remember { mutableStateOf(DownloadSettings.choice(context, "name_template", "{title}")) }
++      OutlinedTextField(
++        value = template,
++        onValueChange = {
++          template = it
++          DownloadSettings.set(context, "name_template", it)
++        },
++        label = { Text("File name") },
++        supportingText = { Text("Use {title} {id} {channel} {date}. Keep {title} or {id}.") },
++        singleLine = true,
++        modifier = Modifier.fillMaxWidth(),
++      )
 +      Toggle("Embed thumbnail", "thumbnail", DownloadSettings.flag(context, "thumbnail", false))
 +      Toggle("Embed chapters", "chapters", DownloadSettings.flag(context, "chapters", true))
 +      Toggle("Embed details (title, artist)", "metadata", DownloadSettings.flag(context, "metadata", true))
@@ -793,10 +819,10 @@ index 0000000..01da315
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
 new file mode 100644
-index 0000000..bf287ee
+index 0000000..57a3666
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,384 @@
 +package app.aryan447.mpvium.download
 +
 +import kotlinx.coroutines.withContext
@@ -841,6 +867,7 @@ index 0000000..bf287ee
 +import androidx.compose.foundation.text.KeyboardActions
 +import androidx.compose.foundation.text.KeyboardOptions
 +import androidx.compose.material3.Button
++import androidx.compose.material3.Checkbox
 +import androidx.compose.material3.CircularProgressIndicator
 +import androidx.compose.material3.FilterChip
 +import androidx.compose.material3.LinearProgressIndicator
@@ -856,7 +883,6 @@ index 0000000..bf287ee
 +import androidx.compose.runtime.getValue
 +import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.remember
-+import androidx.compose.runtime.rememberCoroutineScope
 +import androidx.compose.runtime.saveable.rememberSaveable
 +import androidx.compose.runtime.setValue
 +import androidx.compose.ui.Modifier
@@ -930,44 +956,41 @@ index 0000000..bf287ee
 +fun HomeTab() {
 +  val context = LocalContext.current
 +  val clipboard = context.getSystemService(ClipboardManager::class.java)
-+  val scope = rememberCoroutineScope()
 +  val queue by DownloadQueue.items.collectAsState()
-+  var input by rememberSaveable { mutableStateOf("") }
-+  var loading by remember { mutableStateOf(false) }
-+  var message by remember { mutableStateOf("") }
-+  var results by remember { mutableStateOf(emptyList<YouTubePlaylistEntry>()) }
 +  var audioOnly by rememberSaveable { mutableStateOf(false) }
 +  var height by rememberSaveable { mutableStateOf(1080) }
 +  var showSkipped by remember { mutableStateOf(false) }
 +  val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 +  LaunchedEffect(Unit) { DownloadQueue.load(context) }
-+  val saved = remember(results, queue) { DownloadSettings.downloadedNames(context) }
++  val saved = remember(HomeState.results, queue) { DownloadSettings.downloadedNames(context) }
 +  val queued = queue.filter { it.state != DownloadState.Failed }.mapNotNull { it.option.pageUrl }.toSet()
 +  val (done, fresh) =
-+    results.partition { entry ->
++    HomeState.results.partition { entry ->
 +      val base = DownloadSettings.fileBase(entry.title)
-+      saved.any { it == base || it.startsWith("$base - ") }
++      saved.any { base in it }
 +    }
 +  val waiting = fresh.filter { it.url !in queued }
 +
 +  fun submit() {
-+    val text = input.trim()
-+    if (text.isEmpty() || loading) return
-+    results = emptyList()
-+    message = ""
-+    loading = true
-+    scope.launch {
++    val text = HomeState.input.trim()
++    if (text.isEmpty() || HomeState.loading) return
++    HomeState.results = emptyList()
++    HomeState.selected = emptySet()
++    HomeState.selecting = false
++    HomeState.message = ""
++    HomeState.loading = true
++    HomeState.scope.launch {
 +      runCatching {
 +        when {
 +          YouTubeExtractor.isPlaylistOnlyUrl(text) ->
-+            YouTubeExtractor.playlistPages(text).collect { page -> results = results + page.entries }
++            YouTubeExtractor.playlistPages(text).collect { page -> HomeState.results = HomeState.results + page.entries }
 +          // Single links, YouTube or any other site, go straight to the engine.
-+          text.startsWith("http") -> results = listOf(YouTubePlaylistEntry(url = text, title = text))
-+          else -> results = YouTubeExtractor.search(text).getOrThrow()
++          text.startsWith("http") -> HomeState.results = listOf(YouTubePlaylistEntry(url = text, title = text))
++          else -> HomeState.results = YouTubeExtractor.search(text).getOrThrow()
 +        }
-+        if (results.isEmpty()) message = "Nothing found"
-+      }.onFailure { message = "Could not load: ${it.message}" }
-+      loading = false
++        if (HomeState.results.isEmpty()) HomeState.message = "Nothing found"
++      }.onFailure { HomeState.message = "Could not load: ${it.message}" }
++      HomeState.loading = false
 +    }
 +  }
 +
@@ -979,14 +1002,14 @@ index 0000000..bf287ee
 +        DownloadOption(it.title, it.url, audioOnly, height),
 +      )
 +    }
-+    message = "${entries.size} added to Queue"
++    HomeState.message = "${entries.size} added to Queue"
 +  }
 +
 +  TabList("Home") {
 +    item {
 +      OutlinedTextField(
-+        value = input,
-+        onValueChange = { input = it },
++        value = HomeState.input,
++        onValueChange = { HomeState.input = it },
 +        placeholder = { Text("Search or insert URL") },
 +        singleLine = true,
 +        shape = RoundedCornerShape(28.dp),
@@ -994,17 +1017,17 @@ index 0000000..bf287ee
 +        trailingIcon = {
 +          IconButton(
 +            onClick = {
-+              if (input.isEmpty()) {
-+                input = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
++              if (HomeState.input.isEmpty()) {
++                HomeState.input = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
 +                submit()
 +              } else {
-+                input = ""
-+                results = emptyList()
-+                message = ""
++                HomeState.input = ""
++                HomeState.results = emptyList()
++                HomeState.message = ""
 +              }
 +            },
 +          ) {
-+            if (input.isEmpty()) Icon(Icons.Filled.ContentPaste, "Paste") else Icon(Icons.Filled.Close, "Clear")
++            if (HomeState.input.isEmpty()) Icon(Icons.Filled.ContentPaste, "Paste") else Icon(Icons.Filled.Close, "Clear")
 +          }
 +        },
 +        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -1030,14 +1053,49 @@ index 0000000..bf287ee
 +        }
 +      }
 +    }
-+    if (loading) item { CircularProgressIndicator() }
-+    if (message.isNotEmpty()) item { Text(message) }
-+    if (results.isNotEmpty()) {
++    if (HomeState.loading) item { CircularProgressIndicator() }
++    if (HomeState.message.isNotEmpty()) item { Text(HomeState.message) }
++    if (HomeState.results.isNotEmpty()) {
 +      item {
 +        Row(verticalAlignment = Alignment.CenterVertically) {
-+          Text("${results.size} links", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-+          Button(enabled = waiting.isNotEmpty() && !loading, onClick = { download(waiting) }) {
++          Text("${HomeState.results.size} links", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
++          Button(enabled = waiting.isNotEmpty() && !HomeState.loading, onClick = { download(waiting) }) {
 +            Text("Download all (${waiting.size})")
++          }
++        }
++      }
++      item {
++        val shown = if (showSkipped) HomeState.results else fresh
++        val urls = shown.map { it.url }.toSet()
++        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++          if (!HomeState.selecting) {
++            OutlinedButton(onClick = { HomeState.selecting = true }) { Text("Select") }
++          } else {
++            val chosen = shown.filter { it.url in HomeState.selected }
++            Button(
++              enabled = chosen.isNotEmpty(),
++              onClick = {
++                download(chosen)
++                HomeState.selecting = false
++                HomeState.selected = emptySet()
++              },
++            ) { Text("Download ${chosen.size} selected") }
++            OutlinedButton(onClick = { HomeState.selected = urls }) { Text("Select all") }
++            OutlinedButton(onClick = { HomeState.selected = emptySet() }) { Text("Deselect all") }
++            OutlinedButton(onClick = { HomeState.selected = urls - HomeState.selected }) { Text("Invert") }
++            OutlinedButton(
++              enabled = HomeState.selected.isNotEmpty(),
++              onClick = {
++                HomeState.results = HomeState.results.filterNot { it.url in HomeState.selected }
++                HomeState.selected = emptySet()
++              },
++            ) { Text("Remove") }
++            TextButton(
++              onClick = {
++                HomeState.selecting = false
++                HomeState.selected = emptySet()
++              },
++            ) { Text("Done") }
 +          }
 +        }
 +      }
@@ -1051,9 +1109,18 @@ index 0000000..bf287ee
 +          }
 +        }
 +      }
-+      items(if (showSkipped) results else fresh) { entry ->
++      items(if (showSkipped) HomeState.results else fresh) { entry ->
 +        Card {
 +          Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
++            if (HomeState.selecting) {
++              Checkbox(
++                checked = entry.url in HomeState.selected,
++                onCheckedChange = {
++                  HomeState.selected =
++                    if (it) HomeState.selected + entry.url else HomeState.selected - entry.url
++                },
++              )
++            }
 +            Thumbnail(entry.thumbnailUrl)
 +            Column(Modifier.weight(1f)) {
 +              Text(entry.title, maxLines = 2, style = MaterialTheme.typography.titleSmall)
@@ -1088,6 +1155,30 @@ index 0000000..bf287ee
 +            label = { Text("${state.name} · ${items.count { it.state == state }}") },
 +          )
 +        }
++      }
++    }
++    item {
++      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++        fun inState(vararg states: DownloadState) = items.filter { it.state in states }
++        OutlinedButton(
++          onClick = {
++            inState(DownloadState.Waiting, DownloadState.Running).forEach { DownloadQueue.pause(context, it) }
++          },
++        ) { Text("Pause all") }
++        OutlinedButton(
++          onClick = {
++            inState(DownloadState.Failed, DownloadState.Paused).forEach { DownloadQueue.retry(context, it.id) }
++          },
++        ) { Text("Resume / retry all") }
++        OutlinedButton(
++          onClick = { inState(DownloadState.Waiting).forEach { DownloadQueue.cancel(context, it) } },
++        ) { Text("Clear waiting") }
++        OutlinedButton(
++          onClick = { inState(DownloadState.Failed).forEach { DownloadQueue.cancel(context, it) } },
++        ) { Text("Clear failed") }
++        OutlinedButton(
++          onClick = { inState(DownloadState.Saved).forEach { DownloadQueue.cancel(context, it) } },
++        ) { Text("Clear saved") }
 +      }
 +    }
 +    val list = items.filter { it.state == shown }
@@ -1139,6 +1230,30 @@ index 0000000..2859ea2
 +    FFmpeg.getInstance().init(context.applicationContext)
 +    ready = true
 +  }
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/download/HomeState.kt b/app/src/main/java/app/aryan447/mpvium/download/HomeState.kt
+new file mode 100644
+index 0000000..42adb9b
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/download/HomeState.kt
+@@ -0,0 +1,18 @@
++package app.aryan447.mpvium.download
++
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.setValue
++import app.aryan447.mpvium.utils.media.YouTubePlaylistEntry
++import kotlinx.coroutines.MainScope
++
++/** What the Home tab is showing, kept while other tabs are open. */
++internal object HomeState {
++  val scope = MainScope()
++  var input by mutableStateOf("")
++  var loading by mutableStateOf(false)
++  var message by mutableStateOf("")
++  var results by mutableStateOf(emptyList<YouTubePlaylistEntry>())
++  var selecting by mutableStateOf(false)
++  var selected by mutableStateOf(emptySet<String>())
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt
 index b2047d9..e439d09 100644
@@ -1696,7 +1811,7 @@ index 84a9b8d..6c57b4e 100644
    }
  }
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt b/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt
-index ac6c2ba..6bbfdbc 100644
+index ac6c2ba..2770782 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/browser/states/PermissionDeniedState.kt
 @@ -159,12 +159,12 @@ fun PermissionDeniedState(
@@ -1704,14 +1819,14 @@ index ac6c2ba..6bbfdbc 100644
                text = if (useScopedOrRuntimePermission) {
                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
 -                  "mpvium requires \"Photos and videos\" permission to access and play your video files stored on your device."
-+                  "ᴍᴘᴠʟᴄ requires \"Photos and videos\" permission to access and play your video files stored on your device."
++                  "MPVLC requires \"Photos and videos\" permission to access and play your video files stored on your device."
                  } else {
 -                  "mpvium requires \"Storage\" permission to access and play your media files stored on your device."
-+                  "ᴍᴘᴠʟᴄ requires \"Storage\" permission to access and play your media files stored on your device."
++                  "MPVLC requires \"Storage\" permission to access and play your media files stored on your device."
                  }
                } else {
 -                "mpvium requires \"All file access\" permission to discover media and subtitles on your device due to a change in security policy in Android 11 and later versions."
-+                "ᴍᴘᴠʟᴄ requires \"All file access\" permission to discover media and subtitles on your device due to a change in security policy in Android 11 and later versions."
++                "MPVLC requires \"All file access\" permission to discover media and subtitles on your device due to a change in security policy in Android 11 and later versions."
                },
                style = MaterialTheme.typography.bodyLarge,
                color = MaterialTheme.colorScheme.onSurface,
@@ -1729,7 +1844,7 @@ index ac6c2ba..6bbfdbc 100644
              // Play Store build explanation
              Text(
 -              text = "mpvium needs access to your video files to provide its core functionality as a media player.",
-+              text = "ᴍᴘᴠʟᴄ needs access to your video files to provide its core functionality as a media player.",
++              text = "MPVLC needs access to your video files to provide its core functionality as a media player.",
                style = MaterialTheme.typography.bodyMedium,
                color = MaterialTheme.colorScheme.onSurfaceVariant,
              )
@@ -1738,7 +1853,7 @@ index ac6c2ba..6bbfdbc 100644
              // Standard build explanation
              Text(
 -              text = "mpvium has always required storage access permission as it's essential for the app to find all media and subtitle files on your device, including the ones that are not supported by the system.",
-+              text = "ᴍᴘᴠʟᴄ has always required storage access permission as it's essential for the app to find all media and subtitle files on your device, including the ones that are not supported by the system.",
++              text = "MPVLC has always required storage access permission as it's essential for the app to find all media and subtitle files on your device, including the ones that are not supported by the system.",
                style = MaterialTheme.typography.bodyMedium,
                color = MaterialTheme.colorScheme.onSurfaceVariant,
              )
@@ -1747,12 +1862,12 @@ index ac6c2ba..6bbfdbc 100644
  
            Text(
 -            text = "mpvium is an open source project. You can review the source code and verify how permissions are used by visiting our GitHub repository at:",
-+            text = "ᴍᴘᴠʟᴄ is an open source project. You can review the source code and verify how permissions are used by visiting our GitHub repository at:",
++            text = "MPVLC is an open source project. You can review the source code and verify how permissions are used by visiting our GitHub repository at:",
              style = MaterialTheme.typography.bodyMedium,
              color = MaterialTheme.colorScheme.onSurfaceVariant,
            )
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/mediainfo/MediaInfoActivity.kt b/app/src/main/java/app/aryan447/mpvium/ui/mediainfo/MediaInfoActivity.kt
-index ba78a24..826eb55 100644
+index ba78a24..17c6a9d 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/mediainfo/MediaInfoActivity.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/mediainfo/MediaInfoActivity.kt
 @@ -1002,7 +1002,7 @@ class MediaInfoActivity : ComponentActivity() {
@@ -1760,7 +1875,7 @@ index ba78a24..826eb55 100644
        when {
          line.trim().startsWith("=") || line.trim().isEmpty() -> continue
 -        line.contains("MEDIA INFO -") || line.contains("Generated by mpvium") -> continue
-+        line.contains("MEDIA INFO -") || line.contains("Generated by ᴍᴘᴠʟᴄ") -> continue
++        line.contains("MEDIA INFO -") || line.contains("Generated by MPVLC") -> continue
          !line.startsWith(" ") && !line.contains(":") && line.trim().isNotEmpty() -> {
            if (currentSectionName != null && currentProperties.isNotEmpty()) {
              sections.add(InfoSection(currentSectionName, currentProperties.toList()))
@@ -2195,7 +2310,7 @@ index 76ea364..f8705f0 100644
 +  }
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/AboutScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/AboutScreen.kt
-index d61f923..7416f97 100644
+index d61f923..b440fd0 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/AboutScreen.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/AboutScreen.kt
 @@ -243,7 +243,7 @@ object AboutScreen : Screen {
@@ -2203,7 +2318,7 @@ index d61f923..7416f97 100644
                    Column(modifier = Modifier.weight(1f)) {
                      Text(
 -                      text = "mpvium",
-+                      text = "ᴍᴘᴠʟᴄ",
++                      text = "MPVLC",
                        style = MaterialTheme.typography.headlineMedium,
                        fontWeight = FontWeight.Bold,
                        color = cs.onPrimaryContainer,
@@ -2221,7 +2336,7 @@ index d61f923..7416f97 100644
              Spacer(modifier = Modifier.width(16.dp))
              Text(
 -              text = "mpvium as a whole is distributed under the GNU General Public License v3 or later. See LICENSE in the source repository. Individual components below keep their own licenses.",
-+              text = "ᴍᴘᴠʟᴄ as a whole is distributed under the GNU General Public License v3 or later. See LICENSE in the source repository. Individual components below keep their own licenses.",
++              text = "MPVLC as a whole is distributed under the GNU General Public License v3 or later. See LICENSE in the source repository. Individual components below keep their own licenses.",
                style = MaterialTheme.typography.bodyMedium,
                color = MaterialTheme.colorScheme.onSurfaceVariant,
                modifier = Modifier.weight(1f),
@@ -2521,7 +2636,7 @@ index 52caa2a..041978c 100644
                          PreferenceSectionHeader(
                              title = stringResource(id = R.string.pref_appearance_category_file_browser),
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/CustomButtonsScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/CustomButtonsScreen.kt
-index 1893372..7f770a2 100644
+index 1893372..3b94864 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/CustomButtonsScreen.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/CustomButtonsScreen.kt
 @@ -482,7 +482,7 @@ object CustomButtonsScreen : Screen {
@@ -2529,12 +2644,12 @@ index 1893372..7f770a2 100644
                    summary = {
                      Text(
 -                      "Import buttons from other mpv forks or mpvium XML file",
-+                      "Import buttons from other mpv forks or ᴍᴘᴠʟᴄ XML file",
++                      "Import buttons from other mpv forks or MPVLC XML file",
                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                      )
                    },
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/preferences/MyCanvasScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/preferences/MyCanvasScreen.kt
-index 5c232f7..bdef16f 100644
+index 5c232f7..a681841 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/preferences/MyCanvasScreen.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/preferences/MyCanvasScreen.kt
 @@ -665,7 +665,7 @@ private fun HomepageLivePreview(colorScheme: ColorScheme) {
@@ -2542,7 +2657,7 @@ index 5c232f7..bdef16f 100644
          Column {
            Text(
 -            text = "mpvium",
-+            text = "ᴍᴘᴠʟᴄ",
++            text = "MPVLC",
              color = colorScheme.primary,
              fontSize = 16.sp,
              fontWeight = FontWeight.Bold,
@@ -2980,7 +3095,7 @@ index 4e6d9bc..4e6a6a0 100644
          isSelected = isSelected,
          onClick = onClick,
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/streaming/home/StreamingHomeScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/streaming/home/StreamingHomeScreen.kt
-index 6a245ee..1bff45f 100644
+index 6a245ee..f505368 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/streaming/home/StreamingHomeScreen.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/streaming/home/StreamingHomeScreen.kt
 @@ -994,7 +994,7 @@ object StreamingHomeScreen : Screen {
@@ -2988,7 +3103,7 @@ index 6a245ee..1bff45f 100644
              ) {
                Text(
 -                text = "mpvium",
-+                text = "ᴍᴘᴠʟᴄ",
++                text = "MPVLC",
                  style = MaterialTheme.typography.headlineSmall.copy(
                    fontWeight = FontWeight.Black,
                    letterSpacing = (-0.5).sp,
@@ -3147,7 +3262,7 @@ index 41ff05b..030dd81 100644
          ThemeTransitionContent {
              MaterialTheme(
 diff --git a/app/src/main/java/app/aryan447/mpvium/utils/media/MediaInfoOps.kt b/app/src/main/java/app/aryan447/mpvium/utils/media/MediaInfoOps.kt
-index b392757..1a41e6c 100644
+index b392757..36cc1c2 100644
 --- a/app/src/main/java/app/aryan447/mpvium/utils/media/MediaInfoOps.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/utils/media/MediaInfoOps.kt
 @@ -138,7 +138,7 @@ object MediaInfoOps {
@@ -3155,7 +3270,7 @@ index b392757..1a41e6c 100644
        appendLine()
        appendLine("=".repeat(60))
 -      appendLine("Generated by mpvium using MediaInfoLib")
-+      appendLine("Generated by ᴍᴘᴠʟᴄ using MediaInfoLib")
++      appendLine("Generated by MPVLC using MediaInfoLib")
        appendLine("=".repeat(60))
      }
  
@@ -3251,7 +3366,7 @@ index 1779a30..fb86c4a 100644
      val isAutoUpdateEnabled: StateFlow<Boolean> = _isAutoUpdateEnabled.asStateFlow()
  
 diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
-index 46cccd4..e1f7e17 100644
+index 46cccd4..1b0f2d5 100644
 --- a/app/src/main/res/values-ar/strings.xml
 +++ b/app/src/main/res/values-ar/strings.xml
 @@ -115,7 +115,7 @@
@@ -3259,7 +3374,7 @@ index 46cccd4..e1f7e17 100644
    <string name="pref_decoder_shader_peek_title">اقتراح ترقية الدقة</string>
    <string name="pref_decoder_shader_peek_summary">إظهار زر ترقية الدقة لمقاطع الفيديو منخفضة الدقة</string>
 -  <string name="onboarding_page1_title">مرحباً بك في mpvium</string>
-+  <string name="onboarding_page1_title">مرحباً بك في ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">مرحباً بك في MPVLC</string>
    <string name="onboarding_page1_message">إعدادات افتراضية ذكية، وتحكم احترافي. مشغّل مجاني ومفتوح المصدر مدعوم بـ mpv — تشغيل عالي الجودة بدون إعلانات وبدون أذونات غير ضرورية.</string>
    <string name="onboarding_page2_title">مكتبتك، بطريقتك</string>
    <string name="onboarding_page2_message">يتم اكتشاف الأفلام والمسلسلات تلقائياً، مع ملصقات ومتابعة المشاهدة وقوائم التشغيل والسجل وتصفح المجلدات مدمجةً.</string>
@@ -3268,7 +3383,7 @@ index 46cccd4..e1f7e17 100644
    <string name="pref_advanced_input_conf">تعديل input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">ملكية mpv.conf</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">يمتلك mpvium كل خيار تشغيل</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">يمتلك ᴍᴘᴠʟᴄ كل خيار تشغيل</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">يمتلك MPVLC كل خيار تشغيل</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d خيار مملوك لـ mpv.conf</item>
      <item quantity="other">%1$d خيارات مملوكة لـ mpv.conf</item>
@@ -3278,16 +3393,16 @@ index 46cccd4..e1f7e17 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">يمتلك mpvium كل خيار تشغيل</string>
 -  <string name="pref_mpv_conf_ownership_hint">يترك mpvium هذه الخيارات وشأنها عند بدء تشغيل ملف، فتسود إعدادات mpv.conf الخاصة بك. التغييرات التي تجريها داخل المشغّل لا تزال تُطبّق.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">يمتلك ᴍᴘᴠʟᴄ كل خيار تشغيل</string>
-+  <string name="pref_mpv_conf_ownership_hint">يترك ᴍᴘᴠʟᴄ هذه الخيارات وشأنها عند بدء تشغيل ملف، فتسود إعدادات mpv.conf الخاصة بك. التغييرات التي تجريها داخل المشغّل لا تزال تُطبّق.</string>
++  <string name="pref_mpv_conf_ownership_inactive">يمتلك MPVLC كل خيار تشغيل</string>
++  <string name="pref_mpv_conf_ownership_hint">يترك MPVLC هذه الخيارات وشأنها عند بدء تشغيل ملف، فتسود إعدادات mpv.conf الخاصة بك. التغييرات التي تجريها داخل المشغّل لا تزال تُطبّق.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">ملف mpv.conf فارغ. أضف الخيارات التي تريد التحكم بها قبل تحديد المجموعات.</string>
 -  <string name="pref_mpv_conf_ownership_reset">إعادة التعيين إلى افتراضيات mpvium</string>
-+  <string name="pref_mpv_conf_ownership_reset">إعادة التعيين إلى افتراضيات ᴍᴘᴠʟᴄ</string>
++  <string name="pref_mpv_conf_ownership_reset">إعادة التعيين إلى افتراضيات MPVLC</string>
    <string name="pref_mpv_conf_ownership_edit_config">تعديل mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d من %2$d خيارات</string>
    <string name="pref_mpv_conf_ownership_section">مجموعات الخيارات</string>
 diff --git a/app/src/main/res/values-de/strings.xml b/app/src/main/res/values-de/strings.xml
-index 722e196..1447323 100644
+index 722e196..d50d182 100644
 --- a/app/src/main/res/values-de/strings.xml
 +++ b/app/src/main/res/values-de/strings.xml
 @@ -115,7 +115,7 @@
@@ -3295,7 +3410,7 @@ index 722e196..1447323 100644
    <string name="pref_decoder_shader_peek_title">Hochskalierung vorschlagen</string>
    <string name="pref_decoder_shader_peek_summary">Schaltfläche zum Hochskalieren bei Videos mit niedriger Auflösung anzeigen</string>
 -  <string name="onboarding_page1_title">Willkommen bei mpvium</string>
-+  <string name="onboarding_page1_title">Willkommen bei ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">Willkommen bei MPVLC</string>
    <string name="onboarding_page1_message">Sinnvolle Standards, Profi-Kontrolle. Ein kostenloser Open-Source-Player auf Basis von mpv — hochwertige Wiedergabe ohne Werbung und ohne unnötige Berechtigungen.</string>
    <string name="onboarding_page2_title">Deine Mediathek, dein Weg</string>
    <string name="onboarding_page2_message">Filme und Serien werden automatisch erkannt, inklusive Postern, Weiterschauen, Wiedergabelisten, Verlauf und Ordnerbrowser.</string>
@@ -3304,7 +3419,7 @@ index 722e196..1447323 100644
    <string name="pref_advanced_input_conf">input.conf bearbeiten</string>
    <string name="pref_advanced_mpv_conf_ownership">mpv.conf-Vorrang</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium verwaltet alle Wiedergabeoptionen</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ verwaltet alle Wiedergabeoptionen</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC verwaltet alle Wiedergabeoptionen</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d Option von mpv.conf gesteuert</item>
      <item quantity="other">%1$d Optionen von mpv.conf gesteuert</item>
@@ -3314,16 +3429,16 @@ index 722e196..1447323 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium verwaltet alle Wiedergabeoptionen</string>
 -  <string name="pref_mpv_conf_ownership_hint">mpvium lässt diese Optionen beim Start einer Datei unangetastet, sodass deine mpv.conf Vorrang hat. Änderungen im Player gelten weiterhin.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ verwaltet alle Wiedergabeoptionen</string>
-+  <string name="pref_mpv_conf_ownership_hint">ᴍᴘᴠʟᴄ lässt diese Optionen beim Start einer Datei unangetastet, sodass deine mpv.conf Vorrang hat. Änderungen im Player gelten weiterhin.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC verwaltet alle Wiedergabeoptionen</string>
++  <string name="pref_mpv_conf_ownership_hint">MPVLC lässt diese Optionen beim Start einer Datei unangetastet, sodass deine mpv.conf Vorrang hat. Änderungen im Player gelten weiterhin.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">Deine mpv.conf ist leer. Füge die gewünschten Optionen hinzu, bevor du Gruppen auswählst.</string>
 -  <string name="pref_mpv_conf_ownership_reset">Auf mpvium-Standards zurücksetzen</string>
-+  <string name="pref_mpv_conf_ownership_reset">Auf ᴍᴘᴠʟᴄ-Standards zurücksetzen</string>
++  <string name="pref_mpv_conf_ownership_reset">Auf MPVLC-Standards zurücksetzen</string>
    <string name="pref_mpv_conf_ownership_edit_config">mpv.conf bearbeiten</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d von %2$d Optionen</string>
    <string name="pref_mpv_conf_ownership_section">Optionsgruppen</string>
 diff --git a/app/src/main/res/values-es/strings.xml b/app/src/main/res/values-es/strings.xml
-index 4778415..afa8580 100644
+index 4778415..ddb6756 100644
 --- a/app/src/main/res/values-es/strings.xml
 +++ b/app/src/main/res/values-es/strings.xml
 @@ -115,7 +115,7 @@
@@ -3331,7 +3446,7 @@ index 4778415..afa8580 100644
    <string name="pref_decoder_shader_peek_title">Sugerir escalado</string>
    <string name="pref_decoder_shader_peek_summary">Mostrar un botón Escalar para videos de baja resolución</string>
 -  <string name="onboarding_page1_title">Bienvenido a mpvium</string>
-+  <string name="onboarding_page1_title">Bienvenido a ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">Bienvenido a MPVLC</string>
    <string name="onboarding_page1_message">Valores predeterminados sensatos, control profesional. Un reproductor gratuito y de código abierto impulsado por mpv — reproducción de alta calidad sin anuncios ni permisos innecesarios.</string>
    <string name="onboarding_page2_title">Tu biblioteca, a tu manera</string>
    <string name="onboarding_page2_message">Películas y series se detectan automáticamente, con pósteres, seguir viendo, listas de reproducción, historial y exploración de carpetas integrados.</string>
@@ -3340,7 +3455,7 @@ index 4778415..afa8580 100644
    <string name="pref_advanced_input_conf">Editar input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">Propiedad de mpv.conf</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium controla todas las opciones de reproducción</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ controla todas las opciones de reproducción</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC controla todas las opciones de reproducción</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d opción controlada por mpv.conf</item>
      <item quantity="other">%1$d opciones controladas por mpv.conf</item>
@@ -3350,16 +3465,16 @@ index 4778415..afa8580 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium controla todas las opciones de reproducción</string>
 -  <string name="pref_mpv_conf_ownership_hint">mpvium deja estas opciones intactas al iniciar un archivo, así que tu mpv.conf prevalece. Los cambios realizados en el reproductor siguen aplicándose.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ controla todas las opciones de reproducción</string>
-+  <string name="pref_mpv_conf_ownership_hint">ᴍᴘᴠʟᴄ deja estas opciones intactas al iniciar un archivo, así que tu mpv.conf prevalece. Los cambios realizados en el reproductor siguen aplicándose.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC controla todas las opciones de reproducción</string>
++  <string name="pref_mpv_conf_ownership_hint">MPVLC deja estas opciones intactas al iniciar un archivo, así que tu mpv.conf prevalece. Los cambios realizados en el reproductor siguen aplicándose.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">Tu mpv.conf está vacío. Añade las opciones que quieres controlar antes de seleccionar grupos.</string>
 -  <string name="pref_mpv_conf_ownership_reset">Restablecer valores de mpvium</string>
-+  <string name="pref_mpv_conf_ownership_reset">Restablecer valores de ᴍᴘᴠʟᴄ</string>
++  <string name="pref_mpv_conf_ownership_reset">Restablecer valores de MPVLC</string>
    <string name="pref_mpv_conf_ownership_edit_config">Editar mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d de %2$d opciones</string>
    <string name="pref_mpv_conf_ownership_section">Grupos de opciones</string>
 diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
-index 0c6c306..3227f05 100644
+index 0c6c306..4f4c579 100644
 --- a/app/src/main/res/values-fr/strings.xml
 +++ b/app/src/main/res/values-fr/strings.xml
 @@ -115,7 +115,7 @@
@@ -3367,7 +3482,7 @@ index 0c6c306..3227f05 100644
    <string name="pref_decoder_shader_peek_title">Suggérer la mise à l\'échelle</string>
    <string name="pref_decoder_shader_peek_summary">Afficher un bouton de mise à l\'échelle pour les vidéos basse résolution</string>
 -  <string name="onboarding_page1_title">Bienvenue dans mpvium</string>
-+  <string name="onboarding_page1_title">Bienvenue dans ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">Bienvenue dans MPVLC</string>
    <string name="onboarding_page1_message">Réglages sensés par défaut, contrôle pro. Un lecteur gratuit et open source propulsé par mpv — lecture de haute qualité sans publicités ni autorisations inutiles.</string>
    <string name="onboarding_page2_title">Votre bibliothèque, à votre façon</string>
    <string name="onboarding_page2_message">Les films et séries sont détectés automatiquement, avec affiches, reprise de lecture, listes de lecture, historique et navigation par dossiers intégrés.</string>
@@ -3376,7 +3491,7 @@ index 0c6c306..3227f05 100644
    <string name="pref_advanced_input_conf">Modifier input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">Priorité de mpv.conf</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium gère toutes les options de lecture</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ gère toutes les options de lecture</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC gère toutes les options de lecture</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d option gérée par mpv.conf</item>
      <item quantity="other">%1$d options gérées par mpv.conf</item>
@@ -3386,16 +3501,16 @@ index 0c6c306..3227f05 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium gère toutes les options de lecture</string>
 -  <string name="pref_mpv_conf_ownership_hint">mpvium laisse ces options intactes au démarrage d\'un fichier, donc votre mpv.conf prévaut. Les modifications effectuées dans le lecteur restent appliquées.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ gère toutes les options de lecture</string>
-+  <string name="pref_mpv_conf_ownership_hint">ᴍᴘᴠʟᴄ laisse ces options intactes au démarrage d\'un fichier, donc votre mpv.conf prévaut. Les modifications effectuées dans le lecteur restent appliquées.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC gère toutes les options de lecture</string>
++  <string name="pref_mpv_conf_ownership_hint">MPVLC laisse ces options intactes au démarrage d\'un fichier, donc votre mpv.conf prévaut. Les modifications effectuées dans le lecteur restent appliquées.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">Votre fichier mpv.conf est vide. Ajoutez les options à contrôler avant de sélectionner des groupes.</string>
 -  <string name="pref_mpv_conf_ownership_reset">Réinitialiser aux valeurs de mpvium</string>
-+  <string name="pref_mpv_conf_ownership_reset">Réinitialiser aux valeurs de ᴍᴘᴠʟᴄ</string>
++  <string name="pref_mpv_conf_ownership_reset">Réinitialiser aux valeurs de MPVLC</string>
    <string name="pref_mpv_conf_ownership_edit_config">Modifier mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d sur %2$d options</string>
    <string name="pref_mpv_conf_ownership_section">Groupes d\'options</string>
 diff --git a/app/src/main/res/values-hi/strings.xml b/app/src/main/res/values-hi/strings.xml
-index cbb1464..0bfa49c 100644
+index cbb1464..c917015 100644
 --- a/app/src/main/res/values-hi/strings.xml
 +++ b/app/src/main/res/values-hi/strings.xml
 @@ -115,7 +115,7 @@
@@ -3403,7 +3518,7 @@ index cbb1464..0bfa49c 100644
    <string name="pref_decoder_shader_peek_title">अपस्केलिंग का सुझाव दें</string>
    <string name="pref_decoder_shader_peek_summary">कम-रिज़ॉल्यूशन वाले वीडियो के लिए अपस्केल बटन दिखाएँ</string>
 -  <string name="onboarding_page1_title">mpvium में आपका स्वागत है</string>
-+  <string name="onboarding_page1_title">ᴍᴘᴠʟᴄ में आपका स्वागत है</string>
++  <string name="onboarding_page1_title">MPVLC में आपका स्वागत है</string>
    <string name="onboarding_page1_message">समझदार डिफ़ॉल्ट, प्रो-स्तर का नियंत्रण। mpv द्वारा संचालित एक मुफ़्त और ओपन-सोर्स प्लेयर — बिना किसी विज्ञापन और अनावश्यक अनुमतियों के उच्च-गुणवत्ता वाला प्लेबैक।</string>
    <string name="onboarding_page2_title">आपकी लाइब्रेरी, आपका तरीका</string>
    <string name="onboarding_page2_message">पोस्टर, देखना जारी रखें, प्लेलिस्ट, इतिहास और फ़ोल्डर ब्राउज़िंग के साथ फ़िल्में और टीवी शो स्वचालित रूप से पहचाने जाते हैं।</string>
@@ -3412,7 +3527,7 @@ index cbb1464..0bfa49c 100644
    <string name="pref_advanced_input_conf">input.conf संपादित करें</string>
    <string name="pref_advanced_mpv_conf_ownership">mpv.conf स्वामित्व</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium हर प्लेबैक विकल्प का स्वामी है</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ हर प्लेबैक विकल्प का स्वामी है</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC हर प्लेबैक विकल्प का स्वामी है</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d विकल्प mpv.conf के स्वामित्व में</item>
      <item quantity="other">%1$d विकल्प mpv.conf के स्वामित्व में</item>
@@ -3422,16 +3537,16 @@ index cbb1464..0bfa49c 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium हर प्लेबैक विकल्प का स्वामी है</string>
 -  <string name="pref_mpv_conf_ownership_hint">फ़ाइल शुरू होने पर mpvium इन विकल्पों को छोड़ देता है, ताकि आपका mpv.conf प्रभावी रहे। प्लेयर में आपके द्वारा किए गए परिवर्तन अभी भी लागू होते हैं।</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ हर प्लेबैक विकल्प का स्वामी है</string>
-+  <string name="pref_mpv_conf_ownership_hint">फ़ाइल शुरू होने पर ᴍᴘᴠʟᴄ इन विकल्पों को छोड़ देता है, ताकि आपका mpv.conf प्रभावी रहे। प्लेयर में आपके द्वारा किए गए परिवर्तन अभी भी लागू होते हैं।</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC हर प्लेबैक विकल्प का स्वामी है</string>
++  <string name="pref_mpv_conf_ownership_hint">फ़ाइल शुरू होने पर MPVLC इन विकल्पों को छोड़ देता है, ताकि आपका mpv.conf प्रभावी रहे। प्लेयर में आपके द्वारा किए गए परिवर्तन अभी भी लागू होते हैं।</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">आपका mpv.conf खाली है। समूह चुनने से पहले वे विकल्प जोड़ें जिन्हें आप नियंत्रित करना चाहते हैं।</string>
 -  <string name="pref_mpv_conf_ownership_reset">mpvium डिफ़ॉल्ट पर रीसेट करें</string>
-+  <string name="pref_mpv_conf_ownership_reset">ᴍᴘᴠʟᴄ डिफ़ॉल्ट पर रीसेट करें</string>
++  <string name="pref_mpv_conf_ownership_reset">MPVLC डिफ़ॉल्ट पर रीसेट करें</string>
    <string name="pref_mpv_conf_ownership_edit_config">mpv.conf संपादित करें</string>
    <string name="pref_mpv_conf_ownership_option_count">%2$d में से %1$d विकल्प</string>
    <string name="pref_mpv_conf_ownership_section">विकल्प समूह</string>
 diff --git a/app/src/main/res/values-in/strings.xml b/app/src/main/res/values-in/strings.xml
-index 8b906be..cfb54e0 100644
+index 8b906be..c2f8560 100644
 --- a/app/src/main/res/values-in/strings.xml
 +++ b/app/src/main/res/values-in/strings.xml
 @@ -115,7 +115,7 @@
@@ -3439,7 +3554,7 @@ index 8b906be..cfb54e0 100644
    <string name="pref_decoder_shader_peek_title">Sarankan peningkatan resolusi</string>
    <string name="pref_decoder_shader_peek_summary">Tampilkan tombol Tingkatkan untuk video beresolusi rendah</string>
 -  <string name="onboarding_page1_title">Selamat datang di mpvium</string>
-+  <string name="onboarding_page1_title">Selamat datang di ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">Selamat datang di MPVLC</string>
    <string name="onboarding_page1_message">Default cerdas, kontrol tingkat pro. Pemutar gratis dan sumber terbuka yang didukung mpv — pemutaran berkualitas tinggi tanpa iklan dan tanpa izin yang tidak perlu.</string>
    <string name="onboarding_page2_title">Pustaka Anda, cara Anda</string>
    <string name="onboarding_page2_message">Film dan acara TV terdeteksi secara otomatis, lengkap dengan poster, lanjutkan menonton, daftar putar, riwayat, dan penjelajahan folder bawaan.</string>
@@ -3448,7 +3563,7 @@ index 8b906be..cfb54e0 100644
    <string name="pref_advanced_input_conf">Edit input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">Kepemilikan mpv.conf</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium memiliki setiap opsi pemutaran</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ memiliki setiap opsi pemutaran</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC memiliki setiap opsi pemutaran</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d opsi dimiliki oleh mpv.conf</item>
      <item quantity="other">%1$d opsi dimiliki oleh mpv.conf</item>
@@ -3458,16 +3573,16 @@ index 8b906be..cfb54e0 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium memiliki setiap opsi pemutaran</string>
 -  <string name="pref_mpv_conf_ownership_hint">mpvium membiarkan opsi ini apa adanya saat file dimulai, sehingga mpv.conf Anda menang. Perubahan yang Anda buat di pemutar tetap berlaku.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ memiliki setiap opsi pemutaran</string>
-+  <string name="pref_mpv_conf_ownership_hint">ᴍᴘᴠʟᴄ membiarkan opsi ini apa adanya saat file dimulai, sehingga mpv.conf Anda menang. Perubahan yang Anda buat di pemutar tetap berlaku.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC memiliki setiap opsi pemutaran</string>
++  <string name="pref_mpv_conf_ownership_hint">MPVLC membiarkan opsi ini apa adanya saat file dimulai, sehingga mpv.conf Anda menang. Perubahan yang Anda buat di pemutar tetap berlaku.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">mpv.conf Anda kosong. Tambahkan opsi yang ingin Anda kontrol sebelum memilih grup.</string>
 -  <string name="pref_mpv_conf_ownership_reset">Atur ulang ke default mpvium</string>
-+  <string name="pref_mpv_conf_ownership_reset">Atur ulang ke default ᴍᴘᴠʟᴄ</string>
++  <string name="pref_mpv_conf_ownership_reset">Atur ulang ke default MPVLC</string>
    <string name="pref_mpv_conf_ownership_edit_config">Edit mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d dari %2$d opsi</string>
    <string name="pref_mpv_conf_ownership_section">Grup opsi</string>
 diff --git a/app/src/main/res/values-it/strings.xml b/app/src/main/res/values-it/strings.xml
-index 6008f62..784d800 100644
+index 6008f62..4a8e3c2 100644
 --- a/app/src/main/res/values-it/strings.xml
 +++ b/app/src/main/res/values-it/strings.xml
 @@ -115,7 +115,7 @@
@@ -3475,7 +3590,7 @@ index 6008f62..784d800 100644
    <string name="pref_decoder_shader_peek_title">Suggerisci upscaling</string>
    <string name="pref_decoder_shader_peek_summary">Mostra un pulsante Upscaling per i video a bassa risoluzione</string>
 -  <string name="onboarding_page1_title">Benvenuto in mpvium</string>
-+  <string name="onboarding_page1_title">Benvenuto in ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">Benvenuto in MPVLC</string>
    <string name="onboarding_page1_message">Impostazioni predefinite sensate, controllo avanzato. Un lettore gratuito e open-source basato su mpv — riproduzione di alta qualità senza pubblicità e senza permessi inutili.</string>
    <string name="onboarding_page2_title">La tua libreria, a modo tuo</string>
    <string name="onboarding_page2_message">Film e serie TV vengono rilevati automaticamente, con locandine, continua a guardare, playlist, cronologia e navigazione per cartelle integrati.</string>
@@ -3484,7 +3599,7 @@ index 6008f62..784d800 100644
    <string name="pref_advanced_input_conf">Modifica input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">Controllo mpv.conf</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium gestisce ogni opzione di riproduzione</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ gestisce ogni opzione di riproduzione</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC gestisce ogni opzione di riproduzione</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d opzione gestita da mpv.conf</item>
      <item quantity="other">%1$d opzioni gestite da mpv.conf</item>
@@ -3494,16 +3609,16 @@ index 6008f62..784d800 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium gestisce ogni opzione di riproduzione</string>
 -  <string name="pref_mpv_conf_ownership_hint">mpvium non modifica queste opzioni all\'avvio di un file, così prevale il tuo mpv.conf. Le modifiche effettuate nel lettore vengono comunque applicate.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ gestisce ogni opzione di riproduzione</string>
-+  <string name="pref_mpv_conf_ownership_hint">ᴍᴘᴠʟᴄ non modifica queste opzioni all\'avvio di un file, così prevale il tuo mpv.conf. Le modifiche effettuate nel lettore vengono comunque applicate.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC gestisce ogni opzione di riproduzione</string>
++  <string name="pref_mpv_conf_ownership_hint">MPVLC non modifica queste opzioni all\'avvio di un file, così prevale il tuo mpv.conf. Le modifiche effettuate nel lettore vengono comunque applicate.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">Il tuo mpv.conf è vuoto. Aggiungi le opzioni che vuoi controllare prima di selezionare i gruppi.</string>
 -  <string name="pref_mpv_conf_ownership_reset">Ripristina predefiniti di mpvium</string>
-+  <string name="pref_mpv_conf_ownership_reset">Ripristina predefiniti di ᴍᴘᴠʟᴄ</string>
++  <string name="pref_mpv_conf_ownership_reset">Ripristina predefiniti di MPVLC</string>
    <string name="pref_mpv_conf_ownership_edit_config">Modifica mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d di %2$d opzioni</string>
    <string name="pref_mpv_conf_ownership_section">Gruppi di opzioni</string>
 diff --git a/app/src/main/res/values-ja/strings.xml b/app/src/main/res/values-ja/strings.xml
-index d2f504a..51ca3e5 100644
+index d2f504a..9eba047 100644
 --- a/app/src/main/res/values-ja/strings.xml
 +++ b/app/src/main/res/values-ja/strings.xml
 @@ -115,7 +115,7 @@
@@ -3511,7 +3626,7 @@ index d2f504a..51ca3e5 100644
    <string name="pref_decoder_shader_peek_title">アップスケールを提案</string>
    <string name="pref_decoder_shader_peek_summary">低解像度動画にアップスケールボタンを表示する</string>
 -  <string name="onboarding_page1_title">mpvium へようこそ</string>
-+  <string name="onboarding_page1_title">ᴍᴘᴠʟᴄ へようこそ</string>
++  <string name="onboarding_page1_title">MPVLC へようこそ</string>
    <string name="onboarding_page1_message">賢明なデフォルト、プロ仕様の操作性。mpv 搭載の無料オープンソースプレーヤー — 広告なし、不要な権限なしで高品質な再生を実現。</string>
    <string name="onboarding_page2_title">あなたのライブラリを、思いのままに</string>
    <string name="onboarding_page2_message">映画やTV番組を自動検出し、ポスター、視聴の続き、プレイリスト、履歴、フォルダブラウズ機能を標準搭載。</string>
@@ -3520,7 +3635,7 @@ index d2f504a..51ca3e5 100644
    <string name="pref_advanced_input_conf">input.conf を編集</string>
    <string name="pref_advanced_mpv_conf_ownership">mpv.conf の優先制御</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">すべての再生オプションを mpvium が管理</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">すべての再生オプションを ᴍᴘᴠʟᴄ が管理</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">すべての再生オプションを MPVLC が管理</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d 個のオプションを mpv.conf が管理</item>
      <item quantity="other">%1$d 個のオプションを mpv.conf が管理</item>
@@ -3530,16 +3645,16 @@ index d2f504a..51ca3e5 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">すべての再生オプションを mpvium が管理</string>
 -  <string name="pref_mpv_conf_ownership_hint">ファイル再生開始時に mpvium がこれらのオプションを上書きしないため、mpv.conf の設定が優先されます。プレーヤー内で行った変更は引き続き適用されます。</string>
-+  <string name="pref_mpv_conf_ownership_inactive">すべての再生オプションを ᴍᴘᴠʟᴄ が管理</string>
-+  <string name="pref_mpv_conf_ownership_hint">ファイル再生開始時に ᴍᴘᴠʟᴄ がこれらのオプションを上書きしないため、mpv.conf の設定が優先されます。プレーヤー内で行った変更は引き続き適用されます。</string>
++  <string name="pref_mpv_conf_ownership_inactive">すべての再生オプションを MPVLC が管理</string>
++  <string name="pref_mpv_conf_ownership_hint">ファイル再生開始時に MPVLC がこれらのオプションを上書きしないため、mpv.conf の設定が優先されます。プレーヤー内で行った変更は引き続き適用されます。</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">mpv.conf が空です。グループを選択する前に、制御したいオプションを追加してください。</string>
 -  <string name="pref_mpv_conf_ownership_reset">mpvium のデフォルトに戻す</string>
-+  <string name="pref_mpv_conf_ownership_reset">ᴍᴘᴠʟᴄ のデフォルトに戻す</string>
++  <string name="pref_mpv_conf_ownership_reset">MPVLC のデフォルトに戻す</string>
    <string name="pref_mpv_conf_ownership_edit_config">mpv.conf を編集</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d オプション</string>
    <string name="pref_mpv_conf_ownership_section">オプショングループ</string>
 diff --git a/app/src/main/res/values-ko/strings.xml b/app/src/main/res/values-ko/strings.xml
-index 4a2baf6..953c6a8 100644
+index 4a2baf6..dbc618d 100644
 --- a/app/src/main/res/values-ko/strings.xml
 +++ b/app/src/main/res/values-ko/strings.xml
 @@ -115,7 +115,7 @@
@@ -3547,7 +3662,7 @@ index 4a2baf6..953c6a8 100644
    <string name="pref_decoder_shader_peek_title">업스케일 제안</string>
    <string name="pref_decoder_shader_peek_summary">저해상도 동영상에 업스케일 버튼 표시</string>
 -  <string name="onboarding_page1_title">mpvium에 오신 것을 환영합니다</string>
-+  <string name="onboarding_page1_title">ᴍᴘᴠʟᴄ에 오신 것을 환영합니다</string>
++  <string name="onboarding_page1_title">MPVLC에 오신 것을 환영합니다</string>
    <string name="onboarding_page1_message">합리적인 기본값, 전문가 수준의 제어. mpv 기반의 무료 오픈소스 플레이어 — 광고와 불필요한 권한 없이 고품질 재생을 제공합니다.</string>
    <string name="onboarding_page2_title">나만의 라이브러리, 나만의 방식</string>
    <string name="onboarding_page2_message">영화와 TV 프로그램을 자동으로 감지하며 포스터, 이어 보기, 재생목록, 기록 및 폴더 탐색 기능을 기본 제공합니다.</string>
@@ -3556,7 +3671,7 @@ index 4a2baf6..953c6a8 100644
    <string name="pref_advanced_input_conf">input.conf 편집</string>
    <string name="pref_advanced_mpv_conf_ownership">mpv.conf 제어 권한</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium이 모든 재생 옵션을 관리합니다</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ이 모든 재생 옵션을 관리합니다</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC이 모든 재생 옵션을 관리합니다</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d개 옵션을 mpv.conf가 관리합니다</item>
      <item quantity="other">%1$d개 옵션을 mpv.conf가 관리합니다</item>
@@ -3566,16 +3681,16 @@ index 4a2baf6..953c6a8 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium이 모든 재생 옵션을 관리합니다</string>
 -  <string name="pref_mpv_conf_ownership_hint">파일이 시작될 때 mpvium이 이 옵션들을 건드리지 않으므로 mpv.conf 설정이 우선 적용됩니다. 플레이어 내에서 직접 변경한 사항은 계속 적용됩니다.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ이 모든 재생 옵션을 관리합니다</string>
-+  <string name="pref_mpv_conf_ownership_hint">파일이 시작될 때 ᴍᴘᴠʟᴄ이 이 옵션들을 건드리지 않으므로 mpv.conf 설정이 우선 적용됩니다. 플레이어 내에서 직접 변경한 사항은 계속 적용됩니다.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC이 모든 재생 옵션을 관리합니다</string>
++  <string name="pref_mpv_conf_ownership_hint">파일이 시작될 때 MPVLC이 이 옵션들을 건드리지 않으므로 mpv.conf 설정이 우선 적용됩니다. 플레이어 내에서 직접 변경한 사항은 계속 적용됩니다.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">mpv.conf가 비어 있습니다. 그룹을 선택하기 전에 제어하려는 옵션을 추가하세요.</string>
 -  <string name="pref_mpv_conf_ownership_reset">mpvium 기본값으로 재설정</string>
-+  <string name="pref_mpv_conf_ownership_reset">ᴍᴘᴠʟᴄ 기본값으로 재설정</string>
++  <string name="pref_mpv_conf_ownership_reset">MPVLC 기본값으로 재설정</string>
    <string name="pref_mpv_conf_ownership_edit_config">mpv.conf 편집</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d 옵션</string>
    <string name="pref_mpv_conf_ownership_section">옵션 그룹</string>
 diff --git a/app/src/main/res/values-pl/strings.xml b/app/src/main/res/values-pl/strings.xml
-index e1dbcae..a965f49 100644
+index e1dbcae..8f8bb67 100644
 --- a/app/src/main/res/values-pl/strings.xml
 +++ b/app/src/main/res/values-pl/strings.xml
 @@ -115,7 +115,7 @@
@@ -3583,7 +3698,7 @@ index e1dbcae..a965f49 100644
    <string name="pref_decoder_shader_peek_title">Sugeruj skalowanie</string>
    <string name="pref_decoder_shader_peek_summary">Pokazuj przycisk Skalowanie dla filmów o niskiej rozdzielczości</string>
 -  <string name="onboarding_page1_title">Witaj w mpvium</string>
-+  <string name="onboarding_page1_title">Witaj w ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">Witaj w MPVLC</string>
    <string name="onboarding_page1_message">Rozsądne domyślne ustawienia, pełna kontrola. Darmowy odtwarzacz open-source oparty na mpv — wysoka jakość odtwarzania bez reklam i zbędnych uprawnień.</string>
    <string name="onboarding_page2_title">Twoja biblioteka, po Twojemu</string>
    <string name="onboarding_page2_message">Filmy i seriale są wykrywane automatycznie, z wbudowanymi plakatami, sekcją Oglądaj dalej, listami odtwarzania, historią i przeglądaniem folderów.</string>
@@ -3592,7 +3707,7 @@ index e1dbcae..a965f49 100644
    <string name="pref_advanced_input_conf">Edytuj input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">Pierwszeństwo mpv.conf</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium zarządza każdą opcją odtwarzania</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ zarządza każdą opcją odtwarzania</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC zarządza każdą opcją odtwarzania</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d opcja zarządzana przez mpv.conf</item>
      <item quantity="few">%1$d opcje zarządzane przez mpv.conf</item>
@@ -3602,16 +3717,16 @@ index e1dbcae..a965f49 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium zarządza każdą opcją odtwarzania</string>
 -  <string name="pref_mpv_conf_ownership_hint">mpvium nie zmienia tych opcji po uruchomieniu pliku, więc Twój mpv.conf ma pierwszeństwo. Zmiany wprowadzone w odtwarzaczu nadal działają.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ zarządza każdą opcją odtwarzania</string>
-+  <string name="pref_mpv_conf_ownership_hint">ᴍᴘᴠʟᴄ nie zmienia tych opcji po uruchomieniu pliku, więc Twój mpv.conf ma pierwszeństwo. Zmiany wprowadzone w odtwarzaczu nadal działają.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC zarządza każdą opcją odtwarzania</string>
++  <string name="pref_mpv_conf_ownership_hint">MPVLC nie zmienia tych opcji po uruchomieniu pliku, więc Twój mpv.conf ma pierwszeństwo. Zmiany wprowadzone w odtwarzaczu nadal działają.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">Twój plik mpv.conf jest pusty. Dodaj opcje, którymi chcesz sterować, przed wyborem grup.</string>
 -  <string name="pref_mpv_conf_ownership_reset">Przywróć domyślne mpvium</string>
-+  <string name="pref_mpv_conf_ownership_reset">Przywróć domyślne ᴍᴘᴠʟᴄ</string>
++  <string name="pref_mpv_conf_ownership_reset">Przywróć domyślne MPVLC</string>
    <string name="pref_mpv_conf_ownership_edit_config">Edytuj mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d z %2$d opcji</string>
    <string name="pref_mpv_conf_ownership_section">Grupy opcji</string>
 diff --git a/app/src/main/res/values-pt-rBR/strings.xml b/app/src/main/res/values-pt-rBR/strings.xml
-index e2f0a4c..0d2d8b4 100644
+index e2f0a4c..4845f6d 100644
 --- a/app/src/main/res/values-pt-rBR/strings.xml
 +++ b/app/src/main/res/values-pt-rBR/strings.xml
 @@ -115,7 +115,7 @@
@@ -3619,7 +3734,7 @@ index e2f0a4c..0d2d8b4 100644
    <string name="pref_decoder_shader_peek_title">Sugerir aprimoramento</string>
    <string name="pref_decoder_shader_peek_summary">Mostrar um botão Aprimorar para vídeos de baixa resolução</string>
 -  <string name="onboarding_page1_title">Bem-vindo ao mpvium</string>
-+  <string name="onboarding_page1_title">Bem-vindo ao ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">Bem-vindo ao MPVLC</string>
    <string name="onboarding_page1_message">Padrões sensatos, controle profissional. Um reprodutor gratuito e de código aberto com motor mpv — reprodução de alta qualidade sem anúncios e sem permissões desnecessárias.</string>
    <string name="onboarding_page2_title">Sua biblioteca, do seu jeito</string>
    <string name="onboarding_page2_message">Filmes e séries são detectados automaticamente, com pôsteres, continuar assistindo, listas de reprodução, histórico e navegação por pastas integrados.</string>
@@ -3628,7 +3743,7 @@ index e2f0a4c..0d2d8b4 100644
    <string name="pref_advanced_input_conf">Editar input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">Propriedade do mpv.conf</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium controla todas as opções de reprodução</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ controla todas as opções de reprodução</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC controla todas as opções de reprodução</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d opção controlada pelo mpv.conf</item>
      <item quantity="other">%1$d opções controladas pelo mpv.conf</item>
@@ -3638,16 +3753,16 @@ index e2f0a4c..0d2d8b4 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium controla todas as opções de reprodução</string>
 -  <string name="pref_mpv_conf_ownership_hint">O mpvium não altera essas opções ao iniciar um arquivo, então o seu mpv.conf prevalece. Alterações feitas no reprodutor continuam valendo.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ controla todas as opções de reprodução</string>
-+  <string name="pref_mpv_conf_ownership_hint">O ᴍᴘᴠʟᴄ não altera essas opções ao iniciar um arquivo, então o seu mpv.conf prevalece. Alterações feitas no reprodutor continuam valendo.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC controla todas as opções de reprodução</string>
++  <string name="pref_mpv_conf_ownership_hint">O MPVLC não altera essas opções ao iniciar um arquivo, então o seu mpv.conf prevalece. Alterações feitas no reprodutor continuam valendo.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">Seu mpv.conf está vazio. Adicione as opções que deseja controlar antes de selecionar os grupos.</string>
 -  <string name="pref_mpv_conf_ownership_reset">Restaurar padrões do mpvium</string>
-+  <string name="pref_mpv_conf_ownership_reset">Restaurar padrões do ᴍᴘᴠʟᴄ</string>
++  <string name="pref_mpv_conf_ownership_reset">Restaurar padrões do MPVLC</string>
    <string name="pref_mpv_conf_ownership_edit_config">Editar mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d de %2$d opções</string>
    <string name="pref_mpv_conf_ownership_section">Grupos de opções</string>
 diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
-index 825ae00..cba3a5f 100644
+index 825ae00..43bf481 100644
 --- a/app/src/main/res/values-ru/strings.xml
 +++ b/app/src/main/res/values-ru/strings.xml
 @@ -115,7 +115,7 @@
@@ -3655,7 +3770,7 @@ index 825ae00..cba3a5f 100644
    <string name="pref_decoder_shader_peek_title">Предлагать апскейл</string>
    <string name="pref_decoder_shader_peek_summary">Показывать кнопку «Апскейл» для видео с низким разрешением</string>
 -  <string name="onboarding_page1_title">Добро пожаловать в mpvium</string>
-+  <string name="onboarding_page1_title">Добро пожаловать в ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">Добро пожаловать в MPVLC</string>
    <string name="onboarding_page1_message">Разумные умолчания, полный контроль. Бесплатный плеер с открытым исходным кодом на базе mpv — качественное воспроизведение без рекламы и лишних разрешений.</string>
    <string name="onboarding_page2_title">Ваша библиотека по-вашему</string>
    <string name="onboarding_page2_message">Фильмы и сериалы определяются автоматически, со встроенными постерами, разделом «Продолжить просмотр», плейлистами, историей и просмотром папок.</string>
@@ -3664,7 +3779,7 @@ index 825ae00..cba3a5f 100644
    <string name="pref_advanced_input_conf">Редактировать input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">Приоритет mpv.conf</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium управляет всеми параметрами воспроизведения</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ управляет всеми параметрами воспроизведения</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC управляет всеми параметрами воспроизведения</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d параметр управляется mpv.conf</item>
      <item quantity="few">%1$d параметра управляются mpv.conf</item>
@@ -3674,16 +3789,16 @@ index 825ae00..cba3a5f 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium управляет всеми параметрами воспроизведения</string>
 -  <string name="pref_mpv_conf_ownership_hint">mpvium не меняет эти параметры при запуске файла, поэтому действует ваш mpv.conf. Изменения, сделанные в плеере, всё равно применяются.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ управляет всеми параметрами воспроизведения</string>
-+  <string name="pref_mpv_conf_ownership_hint">ᴍᴘᴠʟᴄ не меняет эти параметры при запуске файла, поэтому действует ваш mpv.conf. Изменения, сделанные в плеере, всё равно применяются.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC управляет всеми параметрами воспроизведения</string>
++  <string name="pref_mpv_conf_ownership_hint">MPVLC не меняет эти параметры при запуске файла, поэтому действует ваш mpv.conf. Изменения, сделанные в плеере, всё равно применяются.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">Ваш mpv.conf пуст. Добавьте нужные параметры перед выбором групп.</string>
 -  <string name="pref_mpv_conf_ownership_reset">Сбросить к настройкам mpvium</string>
-+  <string name="pref_mpv_conf_ownership_reset">Сбросить к настройкам ᴍᴘᴠʟᴄ</string>
++  <string name="pref_mpv_conf_ownership_reset">Сбросить к настройкам MPVLC</string>
    <string name="pref_mpv_conf_ownership_edit_config">Редактировать mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d из %2$d параметров</string>
    <string name="pref_mpv_conf_ownership_section">Группы параметров</string>
 diff --git a/app/src/main/res/values-tr/strings.xml b/app/src/main/res/values-tr/strings.xml
-index b77ca2f..ef39cdc 100644
+index b77ca2f..b536d75 100644
 --- a/app/src/main/res/values-tr/strings.xml
 +++ b/app/src/main/res/values-tr/strings.xml
 @@ -115,7 +115,7 @@
@@ -3691,7 +3806,7 @@ index b77ca2f..ef39cdc 100644
    <string name="pref_decoder_shader_peek_title">Yükseltme öner</string>
    <string name="pref_decoder_shader_peek_summary">Düşük çözünürlüklü videolar için Yükselt düğmesi göster</string>
 -  <string name="onboarding_page1_title">mpvium\'a hoş geldiniz</string>
-+  <string name="onboarding_page1_title">ᴍᴘᴠʟᴄ\'a hoş geldiniz</string>
++  <string name="onboarding_page1_title">MPVLC\'a hoş geldiniz</string>
    <string name="onboarding_page1_message">Akıllı varsayılanlar, profesyonel düzeyde kontrol. mpv destekli ücretsiz ve açık kaynaklı bir oynatıcı — reklam yok, gereksiz izin yok, yüksek kaliteli oynatma.</string>
    <string name="onboarding_page2_title">Kitaplığınız, sizin tarzınız</string>
    <string name="onboarding_page2_message">Filmler ve diziler otomatik olarak algılanır; posterler, izlemeye devam et, oynatma listeleri, geçmiş ve klasör tarama yerleşik olarak gelir.</string>
@@ -3700,7 +3815,7 @@ index b77ca2f..ef39cdc 100644
    <string name="pref_advanced_input_conf">input.conf düzenle</string>
    <string name="pref_advanced_mpv_conf_ownership">mpv.conf sahipliği</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">Tüm oynatma seçenekleri mpvium\'a aittir</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">Tüm oynatma seçenekleri ᴍᴘᴠʟᴄ\'a aittir</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">Tüm oynatma seçenekleri MPVLC\'a aittir</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d seçenek mpv.conf\'a ait</item>
      <item quantity="other">%1$d seçenek mpv.conf\'a ait</item>
@@ -3710,16 +3825,16 @@ index b77ca2f..ef39cdc 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">Tüm oynatma seçenekleri mpvium\'a aittir</string>
 -  <string name="pref_mpv_conf_ownership_hint">Bir dosya başladığında mpvium bu seçeneklere dokunmaz, böylece mpv.conf dosyanız geçerli olur. Oynatıcıda yaptığınız değişiklikler yine de uygulanır.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">Tüm oynatma seçenekleri ᴍᴘᴠʟᴄ\'a aittir</string>
-+  <string name="pref_mpv_conf_ownership_hint">Bir dosya başladığında ᴍᴘᴠʟᴄ bu seçeneklere dokunmaz, böylece mpv.conf dosyanız geçerli olur. Oynatıcıda yaptığınız değişiklikler yine de uygulanır.</string>
++  <string name="pref_mpv_conf_ownership_inactive">Tüm oynatma seçenekleri MPVLC\'a aittir</string>
++  <string name="pref_mpv_conf_ownership_hint">Bir dosya başladığında MPVLC bu seçeneklere dokunmaz, böylece mpv.conf dosyanız geçerli olur. Oynatıcıda yaptığınız değişiklikler yine de uygulanır.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">mpv.conf dosyanız boş. Grupları seçmeden önce kontrol etmek istediğiniz seçenekleri ekleyin.</string>
 -  <string name="pref_mpv_conf_ownership_reset">mpvium varsayılanlarına sıfırla</string>
-+  <string name="pref_mpv_conf_ownership_reset">ᴍᴘᴠʟᴄ varsayılanlarına sıfırla</string>
++  <string name="pref_mpv_conf_ownership_reset">MPVLC varsayılanlarına sıfırla</string>
    <string name="pref_mpv_conf_ownership_edit_config">mpv.conf düzenle</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d seçenek</string>
    <string name="pref_mpv_conf_ownership_section">Seçenek grupları</string>
 diff --git a/app/src/main/res/values-uk/strings.xml b/app/src/main/res/values-uk/strings.xml
-index 4ff0669..d5a5218 100644
+index 4ff0669..a2a44e0 100644
 --- a/app/src/main/res/values-uk/strings.xml
 +++ b/app/src/main/res/values-uk/strings.xml
 @@ -115,7 +115,7 @@
@@ -3727,7 +3842,7 @@ index 4ff0669..d5a5218 100644
    <string name="pref_decoder_shader_peek_title">Пропонувати апскейл</string>
    <string name="pref_decoder_shader_peek_summary">Показувати кнопку «Апскейл» для відео з низькою роздільною здатністю</string>
 -  <string name="onboarding_page1_title">Ласкаво просимо до mpvium</string>
-+  <string name="onboarding_page1_title">Ласкаво просимо до ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">Ласкаво просимо до MPVLC</string>
    <string name="onboarding_page1_message">Розумні стандартні налаштування, профі-контроль. Безкоштовний плеєр із відкритим кодом на базі mpv — якісне відтворення без реклами та зайвих дозволів.</string>
    <string name="onboarding_page2_title">Ваша бібліотека — ваші правила</string>
    <string name="onboarding_page2_message">Фільми та серіали визначаються автоматично, з постерами, розділом «Продовжити перегляд», плейлистами, історією та переглядом папок.</string>
@@ -3736,7 +3851,7 @@ index 4ff0669..d5a5218 100644
    <string name="pref_advanced_input_conf">Редагувати input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">Пріоритет mpv.conf</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium керує всіма параметрами відтворення</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ керує всіма параметрами відтворення</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC керує всіма параметрами відтворення</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d параметр керується mpv.conf</item>
      <item quantity="few">%1$d параметри керуються mpv.conf</item>
@@ -3746,16 +3861,16 @@ index 4ff0669..d5a5218 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium керує всіма параметрами відтворення</string>
 -  <string name="pref_mpv_conf_ownership_hint">mpvium не змінює ці параметри під час запуску файлу, тож діє ваш mpv.conf. Зміни, зроблені в плеєрі, однаково застосовуються.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ керує всіма параметрами відтворення</string>
-+  <string name="pref_mpv_conf_ownership_hint">ᴍᴘᴠʟᴄ не змінює ці параметри під час запуску файлу, тож діє ваш mpv.conf. Зміни, зроблені в плеєрі, однаково застосовуються.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC керує всіма параметрами відтворення</string>
++  <string name="pref_mpv_conf_ownership_hint">MPVLC не змінює ці параметри під час запуску файлу, тож діє ваш mpv.conf. Зміни, зроблені в плеєрі, однаково застосовуються.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">Ваш mpv.conf порожній. Додайте потрібні параметри перед вибором груп.</string>
 -  <string name="pref_mpv_conf_ownership_reset">Скинути до стандартних mpvium</string>
-+  <string name="pref_mpv_conf_ownership_reset">Скинути до стандартних ᴍᴘᴠʟᴄ</string>
++  <string name="pref_mpv_conf_ownership_reset">Скинути до стандартних MPVLC</string>
    <string name="pref_mpv_conf_ownership_edit_config">Редагувати mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d з %2$d параметрів</string>
    <string name="pref_mpv_conf_ownership_section">Групи параметрів</string>
 diff --git a/app/src/main/res/values-vi/strings.xml b/app/src/main/res/values-vi/strings.xml
-index 7600893..02ce01b 100644
+index 7600893..1b905af 100644
 --- a/app/src/main/res/values-vi/strings.xml
 +++ b/app/src/main/res/values-vi/strings.xml
 @@ -115,7 +115,7 @@
@@ -3763,7 +3878,7 @@ index 7600893..02ce01b 100644
    <string name="pref_decoder_shader_peek_title">Đề xuất nâng cấp</string>
    <string name="pref_decoder_shader_peek_summary">Hiển thị nút Nâng cấp cho các video có độ phân giải thấp</string>
 -  <string name="onboarding_page1_title">Chào mừng đến với mpvium</string>
-+  <string name="onboarding_page1_title">Chào mừng đến với ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">Chào mừng đến với MPVLC</string>
    <string name="onboarding_page1_message">Mặc định hợp lý, tùy chỉnh chuyên sâu. Trình phát miễn phí và mã nguồn mở chạy trên nền mpv — phát lại chất lượng cao, không quảng cáo và không yêu cầu quyền thừa thãi.</string>
    <string name="onboarding_page2_title">Thư viện của bạn, theo cách của bạn</string>
    <string name="onboarding_page2_message">Tự động nhận diện phim lẻ và phim bộ, tích hợp sẵn áp phích, tiếp tục xem, danh sách phát, lịch sử và duyệt thư mục.</string>
@@ -3772,7 +3887,7 @@ index 7600893..02ce01b 100644
    <string name="pref_advanced_input_conf">Chỉnh sửa input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">Quyền kiểm soát của mpv.conf</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium kiểm soát mọi tùy chọn phát lại</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ kiểm soát mọi tùy chọn phát lại</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC kiểm soát mọi tùy chọn phát lại</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d tùy chọn do mpv.conf kiểm soát</item>
      <item quantity="other">%1$d tùy chọn do mpv.conf kiểm soát</item>
@@ -3782,16 +3897,16 @@ index 7600893..02ce01b 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium kiểm soát mọi tùy chọn phát lại</string>
 -  <string name="pref_mpv_conf_ownership_hint">mpvium sẽ bỏ qua các tùy chọn này khi mở tệp để mpv.conf của bạn được ưu tiên. Các thay đổi bạn thực hiện trong trình phát vẫn có hiệu lực.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ kiểm soát mọi tùy chọn phát lại</string>
-+  <string name="pref_mpv_conf_ownership_hint">ᴍᴘᴠʟᴄ sẽ bỏ qua các tùy chọn này khi mở tệp để mpv.conf của bạn được ưu tiên. Các thay đổi bạn thực hiện trong trình phát vẫn có hiệu lực.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC kiểm soát mọi tùy chọn phát lại</string>
++  <string name="pref_mpv_conf_ownership_hint">MPVLC sẽ bỏ qua các tùy chọn này khi mở tệp để mpv.conf của bạn được ưu tiên. Các thay đổi bạn thực hiện trong trình phát vẫn có hiệu lực.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">Tệp mpv.conf của bạn đang trống. Hãy thêm các tùy chọn bạn muốn kiểm soát trước khi chọn nhóm.</string>
 -  <string name="pref_mpv_conf_ownership_reset">Đặt lại về mặc định mpvium</string>
-+  <string name="pref_mpv_conf_ownership_reset">Đặt lại về mặc định ᴍᴘᴠʟᴄ</string>
++  <string name="pref_mpv_conf_ownership_reset">Đặt lại về mặc định MPVLC</string>
    <string name="pref_mpv_conf_ownership_edit_config">Chỉnh sửa mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d tùy chọn</string>
    <string name="pref_mpv_conf_ownership_section">Nhóm tùy chọn</string>
 diff --git a/app/src/main/res/values-zh-rCN/strings.xml b/app/src/main/res/values-zh-rCN/strings.xml
-index fc1d2d9..4f22fe3 100644
+index fc1d2d9..3f7cea8 100644
 --- a/app/src/main/res/values-zh-rCN/strings.xml
 +++ b/app/src/main/res/values-zh-rCN/strings.xml
 @@ -115,7 +115,7 @@
@@ -3799,7 +3914,7 @@ index fc1d2d9..4f22fe3 100644
    <string name="pref_decoder_shader_peek_title">建议开启超分</string>
    <string name="pref_decoder_shader_peek_summary">为低分辨率视频显示“超分”按钮</string>
 -  <string name="onboarding_page1_title">欢迎使用 mpvium</string>
-+  <string name="onboarding_page1_title">欢迎使用 ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">欢迎使用 MPVLC</string>
    <string name="onboarding_page1_message">合理默认，专业控制。基于 mpv 驱动的免费开源播放器 — 高画质播放、无广告、无多余权限。</string>
    <string name="onboarding_page2_title">你的媒体库，由你做主</string>
    <string name="onboarding_page2_message">自动识别电影和剧集，内置海报墙、继续观看、播放列表、历史记录与文件夹浏览功能。</string>
@@ -3808,7 +3923,7 @@ index fc1d2d9..4f22fe3 100644
    <string name="pref_advanced_input_conf">编辑 input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">mpv.conf 接管控制</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">所有播放选项均由 mpvium 控制</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">所有播放选项均由 ᴍᴘᴠʟᴄ 控制</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">所有播放选项均由 MPVLC 控制</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d 个选项由 mpv.conf 控制</item>
      <item quantity="other">%1$d 个选项由 mpv.conf 控制</item>
@@ -3818,16 +3933,16 @@ index fc1d2d9..4f22fe3 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">所有播放选项均由 mpvium 控制</string>
 -  <string name="pref_mpv_conf_ownership_hint">文件开始播放时 mpvium 不会覆盖这些选项，使你的 mpv.conf 生效。你在播放器中手动所做的更改仍会应用。</string>
-+  <string name="pref_mpv_conf_ownership_inactive">所有播放选项均由 ᴍᴘᴠʟᴄ 控制</string>
-+  <string name="pref_mpv_conf_ownership_hint">文件开始播放时 ᴍᴘᴠʟᴄ 不会覆盖这些选项，使你的 mpv.conf 生效。你在播放器中手动所做的更改仍会应用。</string>
++  <string name="pref_mpv_conf_ownership_inactive">所有播放选项均由 MPVLC 控制</string>
++  <string name="pref_mpv_conf_ownership_hint">文件开始播放时 MPVLC 不会覆盖这些选项，使你的 mpv.conf 生效。你在播放器中手动所做的更改仍会应用。</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">你的 mpv.conf 为空。请先添加你想控制的选项，再选择选项组。</string>
 -  <string name="pref_mpv_conf_ownership_reset">重置为 mpvium 默认值</string>
-+  <string name="pref_mpv_conf_ownership_reset">重置为 ᴍᴘᴠʟᴄ 默认值</string>
++  <string name="pref_mpv_conf_ownership_reset">重置为 MPVLC 默认值</string>
    <string name="pref_mpv_conf_ownership_edit_config">编辑 mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d 个选项</string>
    <string name="pref_mpv_conf_ownership_section">选项组</string>
 diff --git a/app/src/main/res/values-zh-rTW/strings.xml b/app/src/main/res/values-zh-rTW/strings.xml
-index cadbf08..f92efdd 100644
+index cadbf08..fee7aa2 100644
 --- a/app/src/main/res/values-zh-rTW/strings.xml
 +++ b/app/src/main/res/values-zh-rTW/strings.xml
 @@ -115,7 +115,7 @@
@@ -3835,7 +3950,7 @@ index cadbf08..f92efdd 100644
    <string name="pref_decoder_shader_peek_title">建議開啟升頻</string>
    <string name="pref_decoder_shader_peek_summary">為低解析度影片顯示「升頻」按鈕</string>
 -  <string name="onboarding_page1_title">歡迎使用 mpvium</string>
-+  <string name="onboarding_page1_title">歡迎使用 ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">歡迎使用 MPVLC</string>
    <string name="onboarding_page1_message">合理預設，專業控制。由 mpv 驅動的免費開源播放器 — 高畫質播放、無廣告、無多餘權限。</string>
    <string name="onboarding_page2_title">你的媒體庫，由你作主</string>
    <string name="onboarding_page2_message">自動辨識電影和影集，內建海報牆、繼續觀看、播放清單、歷史紀錄與資料夾瀏覽功能。</string>
@@ -3844,7 +3959,7 @@ index cadbf08..f92efdd 100644
    <string name="pref_advanced_input_conf">編輯 input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">mpv.conf 接管控制</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">所有播放選項均由 mpvium 控制</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">所有播放選項均由 ᴍᴘᴠʟᴄ 控制</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">所有播放選項均由 MPVLC 控制</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d 個選項由 mpv.conf 控制</item>
      <item quantity="other">%1$d 個選項由 mpv.conf 控制</item>
@@ -3854,22 +3969,22 @@ index cadbf08..f92efdd 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">所有播放選項均由 mpvium 控制</string>
 -  <string name="pref_mpv_conf_ownership_hint">檔案開始播放時 mpvium 不會覆寫這些選項，讓你的 mpv.conf 優先生效。你在播放器中手動所做的變更仍會套用。</string>
-+  <string name="pref_mpv_conf_ownership_inactive">所有播放選項均由 ᴍᴘᴠʟᴄ 控制</string>
-+  <string name="pref_mpv_conf_ownership_hint">檔案開始播放時 ᴍᴘᴠʟᴄ 不會覆寫這些選項，讓你的 mpv.conf 優先生效。你在播放器中手動所做的變更仍會套用。</string>
++  <string name="pref_mpv_conf_ownership_inactive">所有播放選項均由 MPVLC 控制</string>
++  <string name="pref_mpv_conf_ownership_hint">檔案開始播放時 MPVLC 不會覆寫這些選項，讓你的 mpv.conf 優先生效。你在播放器中手動所做的變更仍會套用。</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">你的 mpv.conf 為空。請先加入你想控制的選項，再選擇選項群組。</string>
 -  <string name="pref_mpv_conf_ownership_reset">重設為 mpvium 預設值</string>
-+  <string name="pref_mpv_conf_ownership_reset">重設為 ᴍᴘᴠʟᴄ 預設值</string>
++  <string name="pref_mpv_conf_ownership_reset">重設為 MPVLC 預設值</string>
    <string name="pref_mpv_conf_ownership_edit_config">編輯 mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d / %2$d 個選項</string>
    <string name="pref_mpv_conf_ownership_section">選項群組</string>
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index cf64a2c..3df4134 100644
+index cf64a2c..1838df3 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -1,5 +1,5 @@
  <resources>
 -  <string name="app_name" translatable="false">VYBE</string>
-+  <string name="app_name" translatable="false">ᴍᴘᴠʟᴄ</string>
++  <string name="app_name" translatable="false">MPVLC</string>
    <string name="generic_reset">Reset</string>
    <string name="generic_share">Share</string>
    <string name="generic_confirm">Confirm</string>
@@ -3879,8 +3994,8 @@ index cf64a2c..3df4134 100644
    <string name="home_whats_new">What\'s new</string>
 -  <string name="changelog_title">What\'s new in mpvium</string>
 -  <string name="changelog_message">mpvium has been updated to %1$s. View the latest release notes and screenshots online.</string>
-+  <string name="changelog_title">What\'s new in ᴍᴘᴠʟᴄ</string>
-+  <string name="changelog_message">ᴍᴘᴠʟᴄ has been updated to %1$s. View the latest release notes and screenshots online.</string>
++  <string name="changelog_title">What\'s new in MPVLC</string>
++  <string name="changelog_message">MPVLC has been updated to %1$s. View the latest release notes and screenshots online.</string>
    <string name="changelog_open_web">View changelog</string>
    <string name="changelog_later">Later</string>
    <string name="changelog_url" translatable="false">https://mpvium.pages.dev/changelog/</string>
@@ -3889,7 +4004,7 @@ index cf64a2c..3df4134 100644
    <string name="pref_decoder_shader_peek_title">Suggest upscaling</string>
    <string name="pref_decoder_shader_peek_summary">Show an Upscale button for low-resolution videos</string>
 -  <string name="onboarding_page1_title">Welcome to mpvium</string>
-+  <string name="onboarding_page1_title">Welcome to ᴍᴘᴠʟᴄ</string>
++  <string name="onboarding_page1_title">Welcome to MPVLC</string>
    <string name="onboarding_page1_message">Sane defaults, pro-level control. A free and open-source player powered by mpv — high-quality playback with no ads and no unnecessary permissions.</string>
    <string name="onboarding_page2_title">Your library, your way</string>
    <string name="onboarding_page2_message">Movies and TV shows are detected automatically, with posters, continue watching, playlists, history and folder browsing built in.</string>
@@ -3898,7 +4013,7 @@ index cf64a2c..3df4134 100644
    <string name="pref_advanced_input_conf">Edit input.conf</string>
    <string name="pref_advanced_mpv_conf_ownership">mpv.conf ownership</string>
 -  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">mpvium owns every playback option</string>
-+  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">ᴍᴘᴠʟᴄ owns every playback option</string>
++  <string name="pref_advanced_mpv_conf_ownership_summary_app_owned">MPVLC owns every playback option</string>
    <plurals name="pref_advanced_mpv_conf_ownership_summary_config_owned">
      <item quantity="one">%1$d option owned by mpv.conf</item>
      <item quantity="other">%1$d options owned by mpv.conf</item>
@@ -3908,11 +4023,11 @@ index cf64a2c..3df4134 100644
    </plurals>
 -  <string name="pref_mpv_conf_ownership_inactive">mpvium owns every playback option</string>
 -  <string name="pref_mpv_conf_ownership_hint">mpvium leaves these options alone when a file starts, so your mpv.conf wins. Changes you make in the player still apply.</string>
-+  <string name="pref_mpv_conf_ownership_inactive">ᴍᴘᴠʟᴄ owns every playback option</string>
-+  <string name="pref_mpv_conf_ownership_hint">ᴍᴘᴠʟᴄ leaves these options alone when a file starts, so your mpv.conf wins. Changes you make in the player still apply.</string>
++  <string name="pref_mpv_conf_ownership_inactive">MPVLC owns every playback option</string>
++  <string name="pref_mpv_conf_ownership_hint">MPVLC leaves these options alone when a file starts, so your mpv.conf wins. Changes you make in the player still apply.</string>
    <string name="pref_mpv_conf_ownership_empty_config_warning">Your mpv.conf is empty. Add the options you want to control before selecting groups.</string>
 -  <string name="pref_mpv_conf_ownership_reset">Reset to mpvium defaults</string>
-+  <string name="pref_mpv_conf_ownership_reset">Reset to ᴍᴘᴠʟᴄ defaults</string>
++  <string name="pref_mpv_conf_ownership_reset">Reset to MPVLC defaults</string>
    <string name="pref_mpv_conf_ownership_edit_config">Edit mpv.conf</string>
    <string name="pref_mpv_conf_ownership_option_count">%1$d of %2$d options</string>
    <string name="pref_mpv_conf_ownership_section">Option groups</string>
@@ -3921,7 +4036,7 @@ index cf64a2c..3df4134 100644
    <string name="pref_about_summary">Acknowledgments, licenses</string>
    <string name="pref_about_oss_libraries">Libraries</string>
 -  <string name="pref_about_support_title">Support mpvium</string>
-+  <string name="pref_about_support_title">Support ᴍᴘᴠʟᴄ</string>
++  <string name="pref_about_support_title">Support MPVLC</string>
    <string name="pref_about_support_summary">Free and ad-free. Buy Me a Coffee or star on GitHub</string>
    <string name="player_sheets_add_ext_sub">Add external subtitles</string>
    <string name="player_sheets_add_ext_audio">Add external audio tracks</string>
@@ -3930,7 +4045,7 @@ index cf64a2c..3df4134 100644
    <string name="mediainfo_badge_sdh">SDH (Hearing Impaired)</string>
    <string name="mediainfo_your_device">Your device: %1$s</string>
 -  <string name="mediainfo_footer">Generated by mpvium using MediaInfoLib</string>
-+  <string name="mediainfo_footer">Generated by ᴍᴘᴠʟᴄ using MediaInfoLib</string>
++  <string name="mediainfo_footer">Generated by MPVLC using MediaInfoLib</string>
    <string name="mediainfo_metric_resolution">Resolution</string>
    <string name="mediainfo_metric_bitrate">Bitrate</string>
    <string name="mediainfo_metric_color_hdr">Color &amp; HDR</string>
@@ -3939,7 +4054,7 @@ index cf64a2c..3df4134 100644
    <string name="mediainfo_explain_bitrate_compressed">Heavily compressed — dark or fast scenes may show blockiness.</string>
    <string name="mediainfo_explain_hdr_native">Your screen natively supports this HDR format for brighter highlights and deeper colors.</string>
 -  <string name="mediainfo_explain_hdr_tonemapped">Your screen doesn\'t support this HDR format directly — mpvium adapts the colors automatically.</string>
-+  <string name="mediainfo_explain_hdr_tonemapped">Your screen doesn\'t support this HDR format directly — ᴍᴘᴠʟᴄ adapts the colors automatically.</string>
++  <string name="mediainfo_explain_hdr_tonemapped">Your screen doesn\'t support this HDR format directly — MPVLC adapts the colors automatically.</string>
    <string name="mediainfo_explain_hdr_10bit">10-bit color depth prevents ugly color banding in skies and dark scenes.</string>
    <string name="mediainfo_explain_hdr_standard">Standard 8-bit color supported by every display.</string>
    <string name="mediainfo_explain_hw_ready">Plays smoothly using your device\'s dedicated video chip for low battery use.</string>
@@ -3948,7 +4063,7 @@ index cf64a2c..3df4134 100644
    <string name="mediainfo_explain_overall_spot_on">Ideal match — resolution, color, codec, and audio line up cleanly with your device\'s hardware.</string>
    <string name="mediainfo_explain_overall_great">High-quality file that your device plays comfortably with crisp picture and clean sound.</string>
 -  <string name="mediainfo_explain_overall_good">Solid everyday quality — mpvium adapts color and audio automatically for your device.</string>
-+  <string name="mediainfo_explain_overall_good">Solid everyday quality — ᴍᴘᴠʟᴄ adapts color and audio automatically for your device.</string>
++  <string name="mediainfo_explain_overall_good">Solid everyday quality — MPVLC adapts color and audio automatically for your device.</string>
    <string name="mediainfo_explain_overall_low">Lower quality than your screen can show — expect softer detail in full screen.</string>
    <string name="mediainfo_tracks_summary_subtitle">%1$d video • %2$d audio • %3$d subtitles</string>
    <string name="mediainfo_track_video_detail">%1$d-bit %2$s • %3$s</string>

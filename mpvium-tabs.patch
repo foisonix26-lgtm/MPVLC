@@ -119,10 +119,10 @@ index 0000000..c15b461
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
 new file mode 100644
-index 0000000..e43e8e8
+index 0000000..0518e9f
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,228 @@
 +package app.aryan447.mpvium.download
 +
 +import android.content.Context
@@ -255,7 +255,7 @@ index 0000000..e43e8e8
 +  /** Names of files already saved, so batch downloads can skip them. */
 +  fun downloadedNames(context: Context): Set<String> =
 +    allFolders(context)
-+      .flatMap { it.listFiles()?.toList() ?: emptyList() }
++      .flatMap { folder -> folder.walkTopDown().maxDepth(2).toList() }
 +      .filter { it.isFile && it.extension.lowercase() in setOf("mp4", "m4a", "mkv", "webm", "mp3", "opus") }
 +      .map { it.nameWithoutExtension }
 +      .toSet()
@@ -291,6 +291,10 @@ index 0000000..e43e8e8
 +    request.addOption("--no-playlist")
 +    request.addOption("--no-mtime")
 +    request.addOption("--continue")
++    request.addOption("-N", "4")
++    request.addOption("--http-chunk-size", "10M")
++    request.addOption("--retries", "10")
++    request.addOption("--fragment-retries", "10")
 +    // A pasted link has no title yet, so the engine names that file.
 +    // Titles from a pasted link are unknown until the engine reads the page.
 +    val title =
@@ -349,10 +353,10 @@ index 0000000..e43e8e8
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
 new file mode 100644
-index 0000000..c84aa8b
+index 0000000..ffa30f9
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,196 @@
 +package app.aryan447.mpvium.download
 +
 +import android.app.Notification
@@ -501,12 +505,26 @@ index 0000000..c84aa8b
 +    val work = workDir(this, item.id).apply { mkdirs() }
 +    val request = DownloadSettings.request(this, option, work)
 +    var shown = -1
-+    YoutubeDL.getInstance().execute(request, item.id.toString()) { done, eta, _ ->
-+      val percent = done.toInt().coerceIn(0, 100)
-+      if (percent != shown) {
-+        shown = percent
-+        progress(if (eta > 0) "$percent% · ${eta}s left" else "Working…", percent)
++    fun run() {
++      YoutubeDL.getInstance().execute(request, item.id.toString()) { done, eta, _ ->
++        val percent = done.toInt().coerceIn(0, 100)
++        if (percent != shown) {
++          shown = percent
++          progress(if (eta > 0) "$percent% · ${eta}s left" else "Working…", percent)
++        }
 +      }
++    }
++    Engine.refresh(this, force = false)
++    try {
++      run()
++    } catch (e: Exception) {
++      currentCoroutineContext().ensureActive()
++      if (e.message?.contains("403") != true) throw e
++      progress("Refused by the site. Updating and retrying…", 0)
++      work.deleteRecursively()
++      work.mkdirs()
++      Engine.refresh(this, force = true)
++      run()
 +    }
 +    currentCoroutineContext().ensureActive()
 +    val made = work.listFiles()?.filter { it.isFile && it.extension !in setOf("part", "ytdl") }.orEmpty()
@@ -520,6 +538,7 @@ index 0000000..c84aa8b
 +        target.absolutePath
 +      }
 +    work.deleteRecursively()
++    Library.markDownloaded(this, option.pageUrl)
 +    MediaScannerConnection.scanFile(this, saved.toTypedArray(), null, null)
 +  }
 +
@@ -954,10 +973,10 @@ index 0000000..02fb313
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
 new file mode 100644
-index 0000000..5f3841a
+index 0000000..e693c5b
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
-@@ -0,0 +1,579 @@
+@@ -0,0 +1,633 @@
 +package app.aryan447.mpvium.download
 +
 +import androidx.compose.material3.FilledIconButton
@@ -1139,13 +1158,11 @@ index 0000000..5f3841a
 +  var showSkipped by remember { mutableStateOf(false) }
 +  val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 +  LaunchedEffect(Unit) { DownloadQueue.load(context) }
-+  val saved = remember(HomeState.results, queue) { DownloadSettings.downloadedNames(context) }
++  val files = remember(HomeState.results, queue.count { it.state == DownloadState.Saved }) { Library.fileNames(context) }
++  val archive = remember(HomeState.results, queue.count { it.state == DownloadState.Saved }) { Library.archive(context) }
 +  val queued = queue.filter { it.state != DownloadState.Failed }.mapNotNull { it.option.pageUrl }.toSet()
 +  val (done, fresh) =
-+    HomeState.results.partition { entry ->
-+      val base = DownloadSettings.fileBase(entry.title)
-+      saved.any { base in it }
-+    }
++    HomeState.results.partition { Library.isDownloaded(it, archive, files) }
 +  val waiting = fresh.filter { it.url !in queued }
 +
 +  fun submit() {
@@ -1168,8 +1185,30 @@ index 0000000..5f3841a
 +          else -> HomeState.results = YouTubeExtractor.search(text).getOrThrow()
 +        }
 +        if (HomeState.results.isEmpty()) HomeState.message = "Nothing found"
++        else Library.saveHome(context, text, HomeState.results)
 +      }.onFailure { HomeState.message = "Could not load: ${it.message}" }
 +      HomeState.loading = false
++    }
++  }
++
++  // Bring back the last playlist, then re-read it so added and removed videos are current.
++  LaunchedEffect(Unit) {
++    if (HomeState.restored || HomeState.results.isNotEmpty()) return@LaunchedEffect
++    HomeState.restored = true
++    val (link, entries) = Library.loadHome(context) ?: return@LaunchedEffect
++    HomeState.input = link
++    HomeState.results = entries
++    if (YouTubeExtractor.isPlaylistOnlyUrl(link)) {
++      HomeState.scope.launch {
++        runCatching {
++          val latest = mutableListOf<YouTubePlaylistEntry>()
++          YouTubeExtractor.playlistPages(link).collect { latest += it.entries }
++          if (latest.isNotEmpty() && HomeState.input == link) {
++            HomeState.results = latest
++            Library.saveHome(context, link, latest)
++          }
++        }.onFailure { HomeState.message = "Showing the saved list. It could not be refreshed." }
++      }
 +    }
 +  }
 +
@@ -1274,6 +1313,34 @@ index 0000000..5f3841a
 +          }
 +        }
 +      }
++      val active = queue.firstOrNull { it.state == DownloadState.Running }
++      if (active != null) {
++        item {
++          Card {
++            Text("Downloading: ${active.option.title}", maxLines = 2)
++            Text(active.message, style = MaterialTheme.typography.bodySmall)
++            LinearProgressIndicator(progress = { active.percent / 100f }, modifier = Modifier.fillMaxWidth())
++          }
++        }
++      }
++      val paused = queue.filter { it.state == DownloadState.Paused }
++      if (paused.isNotEmpty()) {
++        item {
++          OutlinedButton(onClick = { paused.forEach { DownloadQueue.retry(context, it.id) } }) {
++            Text("Resume ${paused.size} unfinished")
++          }
++        }
++      }
++      val next = waiting.firstOrNull()
++      if (next != null) {
++        item {
++          Card {
++            Text("Next to download", style = MaterialTheme.typography.labelMedium)
++            Text(next.title, maxLines = 2, style = MaterialTheme.typography.titleSmall)
++            Button(onClick = { download(listOf(next)) }) { Text("Download next") }
++          }
++        }
++      }
 +      if (done.isNotEmpty()) {
 +        item {
 +          Card {
@@ -1312,6 +1379,12 @@ index 0000000..5f3841a
 +            }
 +            IconButton(enabled = entry.url !in queued, onClick = { download(listOf(entry)) }) {
 +              Icon(Icons.Filled.Download, "Download")
++            }
++          }
++          queue.lastOrNull { it.option.pageUrl == entry.url }?.let { item ->
++            Text("${item.state.name} · ${item.message}", style = MaterialTheme.typography.bodySmall)
++            if (item.state == DownloadState.Running) {
++              LinearProgressIndicator(progress = { item.percent / 100f }, modifier = Modifier.fillMaxWidth())
 +            }
 +          }
 +        }
@@ -1539,10 +1612,10 @@ index 0000000..5f3841a
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/Engine.kt b/app/src/main/java/app/aryan447/mpvium/download/Engine.kt
 new file mode 100644
-index 0000000..2859ea2
+index 0000000..cc0e420
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/Engine.kt
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,28 @@
 +package app.aryan447.mpvium.download
 +
 +import android.content.Context
@@ -1560,13 +1633,23 @@ index 0000000..2859ea2
 +    FFmpeg.getInstance().init(context.applicationContext)
 +    ready = true
 +  }
++
++  /** Sites change often, so yt-dlp is updated daily, or straight away after a refusal. */
++  @Synchronized
++  fun refresh(context: Context, force: Boolean) {
++    val prefs = context.getSharedPreferences("engine", Context.MODE_PRIVATE)
++    if (!force && System.currentTimeMillis() - prefs.getLong("updated", 0) < 24 * 60 * 60 * 1000L) return
++    val channel = if (force) YoutubeDL.UpdateChannel.NIGHTLY else YoutubeDL.UpdateChannel.STABLE
++    runCatching { YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, channel) }
++      .onSuccess { prefs.edit().putLong("updated", System.currentTimeMillis()).apply() }
++  }
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/HomeState.kt b/app/src/main/java/app/aryan447/mpvium/download/HomeState.kt
 new file mode 100644
-index 0000000..42adb9b
+index 0000000..ef292ba
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/HomeState.kt
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,19 @@
 +package app.aryan447.mpvium.download
 +
 +import androidx.compose.runtime.getValue
@@ -1578,12 +1661,83 @@ index 0000000..42adb9b
 +/** What the Home tab is showing, kept while other tabs are open. */
 +internal object HomeState {
 +  val scope = MainScope()
++  var restored = false
 +  var input by mutableStateOf("")
 +  var loading by mutableStateOf(false)
 +  var message by mutableStateOf("")
 +  var results by mutableStateOf(emptyList<YouTubePlaylistEntry>())
 +  var selecting by mutableStateOf(false)
 +  var selected by mutableStateOf(emptySet<String>())
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/download/Library.kt b/app/src/main/java/app/aryan447/mpvium/download/Library.kt
+new file mode 100644
+index 0000000..54ba44e
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/download/Library.kt
+@@ -0,0 +1,64 @@
++package app.aryan447.mpvium.download
++
++import android.content.Context
++import app.aryan447.mpvium.utils.media.YouTubePlaylistEntry
++import org.json.JSONArray
++import org.json.JSONObject
++import java.io.File
++
++/** What has been downloaded before, and the last playlist shown on Home. */
++internal object Library {
++  private fun prefs(context: Context) = context.getSharedPreferences("library", Context.MODE_PRIVATE)
++
++  fun key(url: String): String =
++    Regex("(?:[?&]v=|youtu\\.be/|/shorts/)([A-Za-z0-9_-]{11})").find(url)?.groupValues?.get(1) ?: url
++
++  /** Kept even after the file is deleted, so it is not offered again. */
++  fun archive(context: Context): Set<String> = prefs(context).getStringSet("archive", null)?.toSet().orEmpty()
++
++  @Synchronized
++  fun markDownloaded(context: Context, url: String) {
++    prefs(context).edit().putStringSet("archive", archive(context) + key(url)).apply()
++  }
++
++  private fun plain(name: String) = name.lowercase().filter { it.isLetterOrDigit() }
++
++  /** True for a video in the archive, or with a file of the same name in a download folder. */
++  fun isDownloaded(entry: YouTubePlaylistEntry, archive: Set<String>, files: Set<String>): Boolean {
++    if (key(entry.url) in archive) return true
++    val title = plain(entry.title).take(40)
++    return title.length >= 8 && files.any { title in it }
++  }
++
++  fun fileNames(context: Context): Set<String> = DownloadSettings.downloadedNames(context).map { plain(it) }.toSet()
++
++  private fun homeFile(context: Context) = File(context.filesDir, "home.json")
++
++  fun saveHome(context: Context, link: String, entries: List<YouTubePlaylistEntry>) {
++    val array = JSONArray()
++    entries.forEach {
++      array.put(
++        JSONObject().put("url", it.url).put("title", it.title).put("uploader", it.uploader.orEmpty())
++          .put("seconds", it.durationSeconds).put("thumbnail", it.thumbnailUrl.orEmpty()),
++      )
++    }
++    runCatching { homeFile(context).writeText(JSONObject().put("link", link).put("entries", array).toString()) }
++  }
++
++  fun loadHome(context: Context): Pair<String, List<YouTubePlaylistEntry>>? =
++    runCatching {
++      val saved = JSONObject(homeFile(context).readText())
++      val array = saved.getJSONArray("entries")
++      saved.getString("link") to
++        (0 until array.length()).map { index ->
++          val o = array.getJSONObject(index)
++          YouTubePlaylistEntry(
++            url = o.getString("url"),
++            title = o.getString("title"),
++            uploader = o.getString("uploader"),
++            durationSeconds = o.getLong("seconds"),
++            thumbnailUrl = o.getString("thumbnail").ifEmpty { null },
++          )
++        }
++    }.getOrNull()
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/OverviewSheet.kt b/app/src/main/java/app/aryan447/mpvium/download/OverviewSheet.kt
 new file mode 100644

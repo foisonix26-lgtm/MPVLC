@@ -119,10 +119,10 @@ index 0000000..c15b461
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
 new file mode 100644
-index 0000000..e2748c7
+index 0000000..e43e8e8
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,224 @@
 +package app.aryan447.mpvium.download
 +
 +import android.content.Context
@@ -317,7 +317,10 @@ index 0000000..e2748c7
 +      val container = choice(context, "container", "mp4")
 +      request.addOption("--merge-output-format", container)
 +      request.addOption("--remux-video", container)
-+      if (container == "mp4") request.addOption("-S", "vcodec:h264,res,acodec:m4a")
++      // "+br" sorts the lower bitrate first; resolution still comes before bitrate.
++      val bitrate = if (choice(context, "video_bitrate", "Highest") == "Smaller file") "+br" else "br"
++      val order = if (container == "mp4") "vcodec:h264,res,$bitrate,acodec:m4a" else "res,$bitrate"
++      request.addOption("-S", order)
 +      val embed = flag(context, "embed_subs", true) && container != "webm"
 +      val beside = flag(context, "subtitles", true)
 +      if (embed || beside) {
@@ -533,10 +536,10 @@ index 0000000..c84aa8b
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
 new file mode 100644
-index 0000000..cbf46d6
+index 0000000..0b77767
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,289 @@
 +package app.aryan447.mpvium.download
 +
 +import kotlinx.coroutines.withContext
@@ -703,6 +706,7 @@ index 0000000..cbf46d6
 +      Toggle("Embed subtitles in videos", "embed_subs", DownloadSettings.flag(context, "embed_subs", true))
 +      Toggle("Include auto-generated subtitles", "auto_subs", DownloadSettings.flag(context, "auto_subs", true))
 +      Choice("Subtitle language", "sub_langs", "en.*", listOf("en.*", "bn.*", "hi.*", "all"))
++      Choice("Video bitrate", "video_bitrate", "Highest", listOf("Highest", "Smaller file"))
 +      Choice("Video container", "container", "mp4", listOf("mp4", "mkv", "webm"))
 +      Choice("Audio format", "audio_format", "m4a", listOf("m4a", "mp3", "opus"))
 +      Choice("Audio bitrate (kbps)", "bitrate", "Best", listOf("Best", "320", "256", "192", "128", "64"))
@@ -827,10 +831,10 @@ index 0000000..cbf46d6
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadSheet.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadSheet.kt
 new file mode 100644
-index 0000000..1b37858
+index 0000000..02fb313
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadSheet.kt
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,117 @@
 +package app.aryan447.mpvium.download
 +
 +import androidx.compose.foundation.horizontalScroll
@@ -930,6 +934,7 @@ index 0000000..1b37858
 +        }
 +        Section("Save folder and container", DownloadSettings.videoFolder(context)) {
 +          FolderChoice("Change folder", "video_folder", DownloadSettings.videoFolder(context))
++          Choice("Video bitrate", "video_bitrate", "Highest", listOf("Highest", "Smaller file"))
 +          Choice("Container", "container", "mp4", listOf("mp4", "mkv", "webm"))
 +        }
 +      }
@@ -949,10 +954,10 @@ index 0000000..1b37858
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
 new file mode 100644
-index 0000000..4a9cf70
+index 0000000..5f3841a
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
-@@ -0,0 +1,567 @@
+@@ -0,0 +1,579 @@
 +package app.aryan447.mpvium.download
 +
 +import androidx.compose.material3.FilledIconButton
@@ -1084,7 +1089,7 @@ index 0000000..4a9cf70
 +
 +/** A small remote picture, loaded without an image library. */
 +@Composable
-+private fun Thumbnail(url: String?, modifier: Modifier = Modifier.width(112.dp).height(63.dp)) {
++internal fun Thumbnail(url: String?, modifier: Modifier = Modifier.width(112.dp).height(63.dp)) {
 +  val image by produceState<ImageBitmap?>(null, url) {
 +    value =
 +      if (url == null) {
@@ -1129,6 +1134,7 @@ index 0000000..4a9cf70
 +  val queue by DownloadQueue.items.collectAsState()
 +  var history by remember { mutableStateOf(DownloadSettings.history(context)) }
 +  var preview by remember { mutableStateOf<YouTubePlaylistEntry?>(null) }
++  var overview by remember { mutableStateOf(false) }
 +  var sheet by remember { mutableStateOf<YouTubePlaylistEntry?>(null) }
 +  var showSkipped by remember { mutableStateOf(false) }
 +  val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -1319,7 +1325,7 @@ index 0000000..4a9cf70
 +          .padding(start = 16.dp, bottom = LocalNavigationBarHeight.current + 16.dp),
 +      onClick = {
 +        if (HomeState.results.isNotEmpty()) {
-+          if (waiting.isNotEmpty()) download(waiting)
++          overview = true
 +        } else {
 +          HomeState.input = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
 +          submit()
@@ -1328,7 +1334,18 @@ index 0000000..4a9cf70
 +      icon = {
 +        Icon(if (HomeState.results.isNotEmpty()) Icons.Filled.Download else Icons.Filled.ContentPaste, null)
 +      },
-+      text = { Text(if (HomeState.results.isNotEmpty()) "Download all (${waiting.size})" else "Paste") },
++      text = { Text(if (HomeState.results.isNotEmpty()) "Download all" else "Paste") },
++    )
++  }
++
++  if (overview && HomeState.results.isNotEmpty()) {
++    OverviewSheet(
++      entries = HomeState.results,
++      skipped = done.map { it.url }.toSet() + queued,
++      link = HomeState.input,
++      onRemove = { urls -> HomeState.results = HomeState.results.filterNot { it.url in urls } },
++      onDownload = { entries, audio, height -> download(entries, audio, height) },
++      onDismiss = { overview = false },
 +    )
 +  }
 +
@@ -1567,6 +1584,329 @@ index 0000000..42adb9b
 +  var results by mutableStateOf(emptyList<YouTubePlaylistEntry>())
 +  var selecting by mutableStateOf(false)
 +  var selected by mutableStateOf(emptySet<String>())
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/download/OverviewSheet.kt b/app/src/main/java/app/aryan447/mpvium/download/OverviewSheet.kt
+new file mode 100644
+index 0000000..6014018
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/download/OverviewSheet.kt
+@@ -0,0 +1,317 @@
++package app.aryan447.mpvium.download
++
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.content.Intent
++import android.net.Uri
++import android.widget.Toast
++import androidx.compose.foundation.ExperimentalFoundationApi
++import androidx.compose.foundation.combinedClickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxHeight
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Close
++import androidx.compose.material.icons.filled.Download
++import androidx.compose.material.icons.filled.Folder
++import androidx.compose.material.icons.filled.Link
++import androidx.compose.material.icons.filled.MoreVert
++import androidx.compose.material.icons.filled.MusicNote
++import androidx.compose.material.icons.filled.Search
++import androidx.compose.material.icons.filled.Videocam
++import androidx.compose.material3.AssistChip
++import androidx.compose.material3.Button
++import androidx.compose.material3.Checkbox
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.FilledTonalIconButton
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.ModalBottomSheet
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.material3.rememberModalBottomSheetState
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.unit.dp
++import app.aryan447.mpvium.ui.player.PlayerActivity
++import app.aryan447.mpvium.utils.media.YouTubePlaylistEntry
++
++/** Batch download: pick, remove and adjust the videos before adding them to the queue. */
++@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
++@Composable
++internal fun OverviewSheet(
++  entries: List<YouTubePlaylistEntry>,
++  skipped: Set<String>,
++  link: String,
++  onRemove: (Set<String>) -> Unit,
++  onDownload: (entries: List<YouTubePlaylistEntry>, audioOnly: Boolean, maxHeight: Int) -> Unit,
++  onDismiss: () -> Unit,
++) {
++  val context = LocalContext.current
++  var selecting by remember { mutableStateOf(false) }
++  var selected by remember { mutableStateOf(emptySet<String>()) }
++  var showSkipped by remember { mutableStateOf(false) }
++  var searching by remember { mutableStateOf(false) }
++  var query by remember { mutableStateOf("") }
++  var menu by remember { mutableStateOf(false) }
++  var qualityMenu by remember { mutableStateOf(false) }
++  var adjust by remember { mutableStateOf(false) }
++  var folders by remember { mutableStateOf(false) }
++  var audio by remember { mutableStateOf(DownloadSettings.flag(context, "last_audio", false)) }
++  var height by remember {
++    mutableStateOf(DownloadSettings.choice(context, "last_height", "0").toIntOrNull() ?: 0)
++  }
++  // Videos switched to the other type than the rest.
++  var flipped by remember { mutableStateOf(emptySet<String>()) }
++
++  val visible =
++    entries.filter { (showSkipped || it.url !in skipped) && it.title.contains(query, ignoreCase = true) }
++  val chosen = if (selecting) visible.filter { it.url in selected } else visible
++  fun quality(value: Int) = if (value == 0) "AUTO" else "${value}p"
++  fun done() {
++    selecting = false
++    selected = emptySet()
++  }
++
++  ModalBottomSheet(
++    onDismissRequest = onDismiss,
++    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
++  ) {
++    Column(
++      Modifier.fillMaxWidth().fillMaxHeight(0.95f).padding(horizontal = 12.dp),
++      verticalArrangement = Arrangement.spacedBy(8.dp),
++    ) {
++      Text("Overview", style = MaterialTheme.typography.headlineSmall)
++      Row(verticalAlignment = Alignment.CenterVertically) {
++        AssistChip(
++          onClick = { if (selecting) done() },
++          label = { Text(if (selecting) "${chosen.size} selected" else "${visible.size} links") },
++          trailingIcon = { if (selecting) Icon(Icons.Filled.Close, "Done") },
++        )
++        Box(Modifier.weight(1f))
++        Button(
++          enabled = chosen.isNotEmpty(),
++          onClick = {
++            DownloadSettings.set(context, "last_audio", audio)
++            DownloadSettings.set(context, "last_height", height.toString())
++            val (other, same) = chosen.partition { it.url in flipped }
++            if (same.isNotEmpty()) onDownload(same, audio, height)
++            if (other.isNotEmpty()) onDownload(other, !audio, height)
++            onDismiss()
++          },
++        ) {
++          Icon(Icons.Filled.Download, null)
++          Text("Download")
++        }
++        IconButton(
++          onClick = {
++            searching = !searching
++            query = ""
++          },
++        ) { Icon(Icons.Filled.Search, "Search") }
++        Box {
++          IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
++          DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
++            DropdownMenuItem(
++              text = { Text("Select all") },
++              onClick = {
++                selecting = true
++                selected = visible.map { it.url }.toSet()
++                menu = false
++              },
++            )
++            DropdownMenuItem(
++              text = { Text("Invert selection") },
++              onClick = {
++                selecting = true
++                selected = visible.map { it.url }.toSet() - selected
++                menu = false
++              },
++            )
++            DropdownMenuItem(
++              text = { Text("Remove selected") },
++              enabled = selecting && chosen.isNotEmpty(),
++              onClick = {
++                onRemove(chosen.map { it.url }.toSet())
++                done()
++                menu = false
++              },
++            )
++            DropdownMenuItem(
++              text = { Text("Done") },
++              onClick = {
++                done()
++                menu = false
++              },
++            )
++          }
++        }
++      }
++      if (searching) {
++        OutlinedTextField(
++          value = query,
++          onValueChange = { query = it },
++          placeholder = { Text("Search these videos") },
++          singleLine = true,
++          modifier = Modifier.fillMaxWidth(),
++        )
++      }
++      val count = entries.count { it.url in skipped }
++      if (count > 0) {
++        Row(verticalAlignment = Alignment.CenterVertically) {
++          Text("$count already downloaded, skipped", Modifier.weight(1f))
++          TextButton(onClick = { showSkipped = !showSkipped }) { Text(if (showSkipped) "Hide" else "Show") }
++        }
++      }
++      LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++        items(visible) { entry ->
++          fun toggle() {
++            selected = if (entry.url in selected) selected - entry.url else selected + entry.url
++          }
++          val isAudio = audio != (entry.url in flipped)
++          Surface(
++            modifier =
++              Modifier.fillMaxWidth().combinedClickable(
++                onClick = {
++                  if (selecting) {
++                    toggle()
++                  } else {
++                    context.startActivity(
++                      Intent(context, PlayerActivity::class.java)
++                        .setAction(Intent.ACTION_VIEW)
++                        .setData(Uri.parse(entry.url)),
++                    )
++                  }
++                },
++                onLongClick = {
++                  selecting = true
++                  toggle()
++                },
++              ),
++            shape = RoundedCornerShape(16.dp),
++            color = MaterialTheme.colorScheme.surfaceContainerHigh,
++          ) {
++            Row(
++              Modifier.padding(8.dp),
++              horizontalArrangement = Arrangement.spacedBy(8.dp),
++              verticalAlignment = Alignment.CenterVertically,
++            ) {
++              if (selecting) Checkbox(checked = entry.url in selected, onCheckedChange = { toggle() })
++              Thumbnail(entry.thumbnailUrl)
++              Column(Modifier.weight(1f)) {
++                Text(entry.title, maxLines = 2, style = MaterialTheme.typography.titleSmall)
++                Text(
++                  if (isAudio) "BEST AUDIO" else if (height == 0) "BEST QUALITY" else quality(height),
++                  style = MaterialTheme.typography.labelSmall,
++                )
++              }
++              FilledTonalIconButton(
++                onClick = {
++                  flipped = if (entry.url in flipped) flipped - entry.url else flipped + entry.url
++                },
++              ) { Icon(if (isAudio) Icons.Filled.MusicNote else Icons.Filled.Videocam, "Video or audio") }
++            }
++          }
++        }
++      }
++      Surface(
++        onClick = { adjust = !adjust },
++        modifier = Modifier.fillMaxWidth(),
++        shape = RoundedCornerShape(16.dp),
++        color = MaterialTheme.colorScheme.surfaceContainerHigh,
++      ) {
++        Column(
++          Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()).padding(12.dp),
++          verticalArrangement = Arrangement.spacedBy(6.dp),
++        ) {
++          Text(if (audio) "Adjust audio" else "Adjust video", style = MaterialTheme.typography.titleSmall)
++          Text("Thumbnail, subtitles, filename and more", style = MaterialTheme.typography.bodySmall)
++          if (adjust) {
++            if (audio) {
++              Choice("Audio format", "audio_format", "m4a", listOf("m4a", "mp3", "opus"))
++              Choice("Bitrate (kbps)", "bitrate", "Best", listOf("Best", "320", "256", "192", "128", "64"))
++            } else {
++              Choice("Video bitrate", "video_bitrate", "Highest", listOf("Highest", "Smaller file"))
++              Choice("Container", "container", "mp4", listOf("mp4", "mkv", "webm"))
++              Toggle("Embed subtitles", "embed_subs", DownloadSettings.flag(context, "embed_subs", true))
++              Toggle("Subtitle files", "subtitles", DownloadSettings.subtitles(context))
++              Choice("Subtitle language", "sub_langs", "en.*", listOf("en.*", "bn.*", "hi.*", "all"))
++            }
++            Toggle("Thumbnail", "thumbnail", DownloadSettings.flag(context, "thumbnail", false))
++            Toggle("Chapters", "chapters", DownloadSettings.flag(context, "chapters", true))
++            Toggle("SponsorBlock", "sponsorblock", DownloadSettings.flag(context, "sponsorblock", false))
++            Toggle("Hide from gallery", "hidden", DownloadSettings.hidden(context))
++            var template by remember {
++              mutableStateOf(DownloadSettings.choice(context, "name_template", "{title}"))
++            }
++            OutlinedTextField(
++              value = template,
++              onValueChange = {
++                template = it
++                DownloadSettings.set(context, "name_template", it)
++              },
++              label = { Text("Filename template") },
++              singleLine = true,
++              modifier = Modifier.fillMaxWidth(),
++            )
++          }
++        }
++      }
++      if (folders) {
++        if (audio) {
++          FolderChoice("Save audio to", "audio_folder", DownloadSettings.audioFolder(context))
++        } else {
++          FolderChoice("Save video to", "video_folder", DownloadSettings.videoFolder(context))
++        }
++      }
++      Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
++        FilledTonalIconButton(onClick = { audio = !audio }) {
++          Icon(if (audio) Icons.Filled.MusicNote else Icons.Filled.Videocam, "Video or audio")
++        }
++        Box {
++          TextButton(enabled = !audio, onClick = { qualityMenu = true }) { Text(quality(height)) }
++          DropdownMenu(expanded = qualityMenu, onDismissRequest = { qualityMenu = false }) {
++            listOf(0, 2160, 1440, 1080, 720, 480, 360).forEach { value ->
++              DropdownMenuItem(
++                text = { Text(quality(value)) },
++                onClick = {
++                  height = value
++                  qualityMenu = false
++                },
++              )
++            }
++          }
++        }
++        FilledTonalIconButton(onClick = { folders = !folders }) { Icon(Icons.Filled.Folder, "Save folder") }
++        FilledTonalIconButton(
++          onClick = {
++            context.getSystemService(ClipboardManager::class.java)
++              .setPrimaryClip(ClipData.newPlainText("Link", link))
++            Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
++          },
++        ) { Icon(Icons.Filled.Link, "Copy link") }
++      }
++    }
++  }
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt b/app/src/main/java/app/aryan447/mpvium/preferences/AdvancedPreferences.kt
 index b2047d9..e439d09 100644

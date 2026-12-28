@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index a8bfc2e..8a58179 100644
+index a8bfc2e..7b6a083 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -22,7 +22,9 @@ android {
@@ -13,13 +13,14 @@ index a8bfc2e..8a58179 100644
  
      vectorDrawables {
        useSupportLibrary = true
-@@ -261,6 +263,9 @@ dependencies {
+@@ -261,6 +263,10 @@ dependencies {
    implementation(libs.kotlinx.immutable.collections)
    implementation(libs.kotlinx.serialization.json)
    implementation(libs.okhttp)
 +  // yt-dlp, Python and FFmpeg for the downloader.
 +  implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
 +  implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
++  implementation("io.github.junkfood02.youtubedl-android:aria2c:0.18.1")
  
    implementation(libs.truetype.parser)
    implementation(libs.fsaf)
@@ -119,10 +120,10 @@ index 0000000..c15b461
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
 new file mode 100644
-index 0000000..0518e9f
+index 0000000..4d38bde
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,233 @@
 +package app.aryan447.mpvium.download
 +
 +import android.content.Context
@@ -292,7 +293,12 @@ index 0000000..0518e9f
 +    request.addOption("--no-mtime")
 +    request.addOption("--continue")
 +    request.addOption("-N", "4")
-+    request.addOption("--http-chunk-size", "10M")
++    request.addOption("--newline")
++    if (flag(context, "turbo", true)) {
++      // Several connections per file, the way download managers work.
++      request.addOption("--downloader", "libaria2c.so")
++      request.addOption("--downloader-args", "aria2c:-x 8 -s 8 -k 1M --summary-interval=1")
++    }
 +    request.addOption("--retries", "10")
 +    request.addOption("--fragment-retries", "10")
 +    // A pasted link has no title yet, so the engine names that file.
@@ -328,7 +334,7 @@ index 0000000..0518e9f
 +      val embed = flag(context, "embed_subs", true) && container != "webm"
 +      val beside = flag(context, "subtitles", true)
 +      if (embed || beside) {
-+        request.addOption("--sub-langs", choice(context, "sub_langs", "en.*"))
++        request.addOption("--sub-langs", choice(context, "sub_langs", "en,en-orig"))
 +        if (flag(context, "auto_subs", true)) request.addOption("--write-auto-subs")
 +        if (beside) request.addOption("--write-subs")
 +        if (embed) request.addOption("--embed-subs")
@@ -353,10 +359,10 @@ index 0000000..0518e9f
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
 new file mode 100644
-index 0000000..ffa30f9
+index 0000000..702954f
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,216 @@
 +package app.aryan447.mpvium.download
 +
 +import android.app.Notification
@@ -504,13 +510,16 @@ index 0000000..ffa30f9
 +    // Work in private storage so a paused download can continue where it stopped.
 +    val work = workDir(this, item.id).apply { mkdirs() }
 +    val request = DownloadSettings.request(this, option, work)
-+    var shown = -1
++    var percent = 0
++    var shown = ""
++    progress("Getting video information…", 0)
 +    fun run() {
-+      YoutubeDL.getInstance().execute(request, item.id.toString()) { done, eta, _ ->
-+        val percent = done.toInt().coerceIn(0, 100)
-+        if (percent != shown) {
-+          shown = percent
-+          progress(if (eta > 0) "$percent% · ${eta}s left" else "Working…", percent)
++      YoutubeDL.getInstance().execute(request, item.id.toString()) { _, _, line ->
++        val status = readProgress(line, percent) ?: return@execute
++        percent = status.second
++        if (status.first != shown) {
++          shown = status.first
++          progress(status.first, percent)
 +        }
 +      }
 +    }
@@ -542,6 +551,23 @@ index 0000000..ffa30f9
 +    MediaScannerConnection.scanFile(this, saved.toTypedArray(), null, null)
 +  }
 +
++  /** Turns one line of engine output into the text and percentage shown to the person. */
++  private fun readProgress(line: String, last: Int): Pair<String, Int>? {
++    if (line.startsWith("[Merger]")) return "Merging video and audio…" to 100
++    if (line.startsWith("[EmbedSubtitle]")) return "Adding subtitles…" to 100
++    if (line.startsWith("[ExtractAudio]")) return "Converting audio…" to 100
++    if (line.startsWith("[SponsorBlock]") || line.startsWith("[ModifyChapters]")) return "Removing sponsors…" to last
++    if (line.startsWith("[info]") && "subtitles" in line) return "Getting subtitles…" to last
++    val found = Regex("(\\d+(?:\\.\\d+)?)%").find(line) ?: return null
++    val percent = found.groupValues[1].toFloat().toInt().coerceIn(0, 100)
++    // yt-dlp writes "at 2.0MiB/s", the turbo downloader writes "DL:2.0MiB".
++    val speed = Regex("(?: at +|DL:)([0-9.]+[KMG]?i?B)").find(line)?.groupValues?.get(1)
++    val left = Regex("ETA[: ]([0-9hms:]+)").find(line)?.groupValues?.get(1)
++    val text =
++      listOfNotNull("$percent%", speed?.let { "$it/s" }, left?.let { "$it left" }).joinToString(" · ")
++    return text to percent
++  }
++
 +  companion object {
 +    private const val CHANNEL = "downloads"
 +    private const val ID = 4201
@@ -555,10 +581,10 @@ index 0000000..ffa30f9
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
 new file mode 100644
-index 0000000..0b77767
+index 0000000..8159fb1
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
-@@ -0,0 +1,289 @@
+@@ -0,0 +1,290 @@
 +package app.aryan447.mpvium.download
 +
 +import kotlinx.coroutines.withContext
@@ -719,12 +745,13 @@ index 0000000..0b77767
 +  override fun Content() {
 +    val context = LocalContext.current
 +    Page("Downloads") {
++      Toggle("Turbo download (several connections)", "turbo", DownloadSettings.flag(context, "turbo", true))
 +      Toggle("Wi-Fi only", "wifi_only", DownloadSettings.wifiOnly(context))
 +      Toggle("Hide new downloads from gallery apps", "hidden", DownloadSettings.hidden(context))
 +      Toggle("Save subtitle files beside videos", "subtitles", DownloadSettings.subtitles(context))
 +      Toggle("Embed subtitles in videos", "embed_subs", DownloadSettings.flag(context, "embed_subs", true))
 +      Toggle("Include auto-generated subtitles", "auto_subs", DownloadSettings.flag(context, "auto_subs", true))
-+      Choice("Subtitle language", "sub_langs", "en.*", listOf("en.*", "bn.*", "hi.*", "all"))
++      Choice("Subtitle language", "sub_langs", "en,en-orig", listOf("en,en-orig", "bn", "hi", "all"))
 +      Choice("Video bitrate", "video_bitrate", "Highest", listOf("Highest", "Smaller file"))
 +      Choice("Video container", "container", "mp4", listOf("mp4", "mkv", "webm"))
 +      Choice("Audio format", "audio_format", "m4a", listOf("m4a", "mp3", "opus"))
@@ -850,7 +877,7 @@ index 0000000..0b77767
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadSheet.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadSheet.kt
 new file mode 100644
-index 0000000..02fb313
+index 0000000..7c03ecc
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadSheet.kt
 @@ -0,0 +1,117 @@
@@ -964,7 +991,7 @@ index 0000000..02fb313
 +        if (!audio) {
 +          Toggle("Embed subtitles", "embed_subs", DownloadSettings.flag(context, "embed_subs", true))
 +          Toggle("Subtitle files", "subtitles", DownloadSettings.subtitles(context))
-+          Choice("Subtitle language", "sub_langs", "en.*", listOf("en.*", "bn.*", "hi.*", "all"))
++          Choice("Subtitle language", "sub_langs", "en,en-orig", listOf("en,en-orig", "bn", "hi", "all"))
 +        }
 +        Toggle("Hide from gallery", "hidden", DownloadSettings.hidden(context))
 +      }
@@ -973,10 +1000,10 @@ index 0000000..02fb313
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
 new file mode 100644
-index 0000000..e693c5b
+index 0000000..1114506
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadTabs.kt
-@@ -0,0 +1,633 @@
+@@ -0,0 +1,641 @@
 +package app.aryan447.mpvium.download
 +
 +import androidx.compose.material3.FilledIconButton
@@ -1108,17 +1135,23 @@ index 0000000..e693c5b
 +
 +/** A small remote picture, loaded without an image library. */
 +@Composable
-+internal fun Thumbnail(url: String?, modifier: Modifier = Modifier.width(112.dp).height(63.dp)) {
-+  val image by produceState<ImageBitmap?>(null, url) {
++internal fun Thumbnail(
++  url: String?,
++  modifier: Modifier = Modifier.width(112.dp).height(63.dp),
++  page: String? = null,
++) {
++  // YouTube's 480px picture is sharper than the small one in search results.
++  val id = page?.let { Library.key(it) }?.takeIf { it.length == 11 }
++  val source = if (id != null) "https://i.ytimg.com/vi/$id/hqdefault.jpg" else url
++  val image by produceState<ImageBitmap?>(null, source) {
 +    value =
-+      if (url == null) {
++      if (source == null) {
 +        null
 +      } else {
 +        withContext(Dispatchers.IO) {
 +          runCatching {
-+            URL(url).openStream().use { stream ->
-+              BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 2 })
-+                ?.asImageBitmap()
++            URL(source).openStream().use { stream ->
++              BitmapFactory.decodeStream(stream)?.asImageBitmap()
 +            }
 +          }.getOrNull()
 +        }
@@ -1353,14 +1386,16 @@ index 0000000..e693c5b
 +      }
 +      items(if (showSkipped) HomeState.results else fresh) { entry ->
 +        Card(onLongClick = { preview = entry }) {
-+          Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-+            Thumbnail(entry.thumbnailUrl, Modifier.fillMaxSize())
-+            FilledIconButton(
-+              modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
-+              onClick = { stream(context, entry.url) },
-+            ) { Icon(Icons.Filled.PlayArrow, "Play online") }
-+          }
-+          Row(verticalAlignment = Alignment.CenterVertically) {
++          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++            Box(Modifier.width(128.dp).height(72.dp).clickable { stream(context, entry.url) }) {
++              Thumbnail(entry.thumbnailUrl, Modifier.fillMaxSize(), entry.url)
++              Icon(
++                Icons.Filled.PlayArrow,
++                "Play online",
++                tint = androidx.compose.ui.graphics.Color.White,
++                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
++              )
++            }
 +            if (HomeState.selecting) {
 +              Checkbox(
 +                checked = entry.url in HomeState.selected,
@@ -1612,13 +1647,14 @@ index 0000000..e693c5b
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/Engine.kt b/app/src/main/java/app/aryan447/mpvium/download/Engine.kt
 new file mode 100644
-index 0000000..cc0e420
+index 0000000..2f04aa6
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/Engine.kt
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,30 @@
 +package app.aryan447.mpvium.download
 +
 +import android.content.Context
++import com.yausername.aria2c.Aria2c
 +import com.yausername.ffmpeg.FFmpeg
 +import com.yausername.youtubedl_android.YoutubeDL
 +
@@ -1631,6 +1667,7 @@ index 0000000..cc0e420
 +    if (ready) return
 +    YoutubeDL.getInstance().init(context.applicationContext)
 +    FFmpeg.getInstance().init(context.applicationContext)
++    Aria2c.getInstance().init(context.applicationContext)
 +    ready = true
 +  }
 +
@@ -1741,7 +1778,7 @@ index 0000000..54ba44e
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/OverviewSheet.kt b/app/src/main/java/app/aryan447/mpvium/download/OverviewSheet.kt
 new file mode 100644
-index 0000000..6014018
+index 0000000..2c7f090
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/OverviewSheet.kt
 @@ -0,0 +1,317 @@
@@ -1965,7 +2002,7 @@ index 0000000..6014018
 +              verticalAlignment = Alignment.CenterVertically,
 +            ) {
 +              if (selecting) Checkbox(checked = entry.url in selected, onCheckedChange = { toggle() })
-+              Thumbnail(entry.thumbnailUrl)
++              Thumbnail(entry.thumbnailUrl, page = entry.url)
 +              Column(Modifier.weight(1f)) {
 +                Text(entry.title, maxLines = 2, style = MaterialTheme.typography.titleSmall)
 +                Text(
@@ -2003,7 +2040,7 @@ index 0000000..6014018
 +              Choice("Container", "container", "mp4", listOf("mp4", "mkv", "webm"))
 +              Toggle("Embed subtitles", "embed_subs", DownloadSettings.flag(context, "embed_subs", true))
 +              Toggle("Subtitle files", "subtitles", DownloadSettings.subtitles(context))
-+              Choice("Subtitle language", "sub_langs", "en.*", listOf("en.*", "bn.*", "hi.*", "all"))
++              Choice("Subtitle language", "sub_langs", "en,en-orig", listOf("en,en-orig", "bn", "hi", "all"))
 +            }
 +            Toggle("Thumbnail", "thumbnail", DownloadSettings.flag(context, "thumbnail", false))
 +            Toggle("Chapters", "chapters", DownloadSettings.flag(context, "chapters", true))

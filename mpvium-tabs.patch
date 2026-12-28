@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index a8bfc2e..7b6a083 100644
+index a8bfc2e..8a58179 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -22,7 +22,9 @@ android {
@@ -13,14 +13,13 @@ index a8bfc2e..7b6a083 100644
  
      vectorDrawables {
        useSupportLibrary = true
-@@ -261,6 +263,10 @@ dependencies {
+@@ -261,6 +263,9 @@ dependencies {
    implementation(libs.kotlinx.immutable.collections)
    implementation(libs.kotlinx.serialization.json)
    implementation(libs.okhttp)
 +  // yt-dlp, Python and FFmpeg for the downloader.
 +  implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
 +  implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
-+  implementation("io.github.junkfood02.youtubedl-android:aria2c:0.18.1")
  
    implementation(libs.truetype.parser)
    implementation(libs.fsaf)
@@ -120,10 +119,10 @@ index 0000000..c15b461
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
 new file mode 100644
-index 0000000..4d38bde
+index 0000000..af20bf5
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadQueue.kt
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,231 @@
 +package app.aryan447.mpvium.download
 +
 +import android.content.Context
@@ -292,14 +291,12 @@ index 0000000..4d38bde
 +    request.addOption("--no-playlist")
 +    request.addOption("--no-mtime")
 +    request.addOption("--continue")
-+    request.addOption("-N", "4")
++    request.addOption("--concurrent-fragments", "8")
++    // Keeps YouTube's solved player code between downloads, so each one starts sooner.
++    request.addOption("--cache-dir", File(context.filesDir, "yt-dlp-cache").absolutePath)
 +    request.addOption("--newline")
-+    if (flag(context, "turbo", true)) {
-+      // Several connections per file, the way download managers work.
-+      request.addOption("--downloader", "libaria2c.so")
-+      request.addOption("--downloader-args", "aria2c:-x 8 -s 8 -k 1M --summary-interval=1")
-+    }
 +    request.addOption("--retries", "10")
++    request.addOption("--socket-timeout", "30")
 +    request.addOption("--fragment-retries", "10")
 +    // A pasted link has no title yet, so the engine names that file.
 +    // Titles from a pasted link are unknown until the engine reads the page.
@@ -359,10 +356,10 @@ index 0000000..4d38bde
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
 new file mode 100644
-index 0000000..702954f
+index 0000000..92e10a2
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadService.kt
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,275 @@
 +package app.aryan447.mpvium.download
 +
 +import android.app.Notification
@@ -384,6 +381,7 @@ index 0000000..702954f
 +import kotlinx.coroutines.SupervisorJob
 +import kotlinx.coroutines.cancel
 +import kotlinx.coroutines.currentCoroutineContext
++import kotlinx.coroutines.delay
 +import kotlinx.coroutines.ensureActive
 +import kotlinx.coroutines.isActive
 +import kotlinx.coroutines.launch
@@ -447,7 +445,7 @@ index 0000000..702954f
 +          finished(item, "Saved")
 +        } catch (e: CancellationException) {
 +          // Removed from the queue by the person; nothing to report.
-+        } catch (e: Exception) {
++        } catch (e: Throwable) {
 +          // Stopping the engine for pause or cancel also ends up here.
 +          if (isActive) {
 +            val reason = e.message?.lineSequence()?.lastOrNull { it.isNotBlank() } ?: "Failed"
@@ -484,11 +482,27 @@ index 0000000..702954f
 +        this, 0, Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL),
 +        PendingIntent.FLAG_IMMUTABLE,
 +      )
++    val pause =
++      PendingIntent.getService(
++        this, 1, Intent(this, DownloadService::class.java).setAction(ACTION_PAUSE),
++        PendingIntent.FLAG_IMMUTABLE,
++      )
++    val items = DownloadQueue.items.value
++    val title = items.firstOrNull { it.id == currentId }?.option?.title ?: "MPVLC download"
++    val waiting = items.count { it.state == DownloadState.Waiting }
++    // Tapping the notification opens the app.
++    val open =
++      packageManager.getLaunchIntentForPackage(packageName)?.let {
++        PendingIntent.getActivity(this, 2, it, PendingIntent.FLAG_IMMUTABLE)
++      }
 +    return NotificationCompat.Builder(this, CHANNEL)
 +      .setSmallIcon(android.R.drawable.stat_sys_download)
-+      .setContentTitle("MPVLC download")
++      .setContentTitle(title)
 +      .setContentText(text)
-+      .setProgress(100, percent, false)
++      .setSubText(if (waiting > 0) "$waiting waiting" else null)
++      .setContentIntent(open)
++      .setProgress(100, percent, percent == 0)
++      .addAction(0, "Pause", pause)
 +      .setOngoing(true)
 +      .setOnlyAlertOnce(true)
 +      .addAction(0, "Cancel", cancel)
@@ -512,28 +526,67 @@ index 0000000..702954f
 +    val request = DownloadSettings.request(this, option, work)
 +    var percent = 0
 +    var shown = ""
++    var shownAt = 0L
++    var lastOutput = System.currentTimeMillis()
++    var stalled = false
 +    progress("Getting video information…", 0)
 +    fun run() {
++      lastOutput = System.currentTimeMillis()
 +      YoutubeDL.getInstance().execute(request, item.id.toString()) { _, _, line ->
-+        val status = readProgress(line, percent) ?: return@execute
++        lastOutput = System.currentTimeMillis()
++        // A line that can't be read must never stop the app.
++        val status = runCatching { readProgress(line, percent) }.getOrNull() ?: return@execute
 +        percent = status.second
-+        if (status.first != shown) {
++        // Redraw at most once a second; more often only slows the phone down.
++        if (status.first != shown && (status.first.endsWith("…") || lastOutput - shownAt >= 1000)) {
 +          shown = status.first
++          shownAt = lastOutput
 +          progress(status.first, percent)
 +        }
 +      }
 +    }
-+    Engine.refresh(this, force = false)
++
++    // Restarts a download that has gone silent. Merging and converting print nothing, so they are left alone.
++    suspend fun runWatched() {
++      var attempt = 0
++      while (true) {
++        stalled = false
++        val watchdog =
++          scope.launch {
++            while (true) {
++              delay(5_000)
++              if (percent < 100 && System.currentTimeMillis() - lastOutput > 120_000) {
++                stalled = true
++                YoutubeDL.getInstance().destroyProcessById(item.id.toString())
++                break
++              }
++            }
++          }
++        try {
++          run()
++          return
++        } catch (e: Exception) {
++          currentCoroutineContext().ensureActive()
++          if (!stalled) throw e
++          if (attempt++ >= 1) throw IOException("The download stopped responding. Check the connection and retry.")
++          progress("Stuck. Restarting from where it stopped…", percent)
++        } finally {
++          watchdog.cancel()
++        }
++      }
++    }
++
 +    try {
-+      run()
++      runWatched()
 +    } catch (e: Exception) {
 +      currentCoroutineContext().ensureActive()
 +      if (e.message?.contains("403") != true) throw e
 +      progress("Refused by the site. Updating and retrying…", 0)
 +      work.deleteRecursively()
 +      work.mkdirs()
++      percent = 0
 +      Engine.refresh(this, force = true)
-+      run()
++      runWatched()
 +    }
 +    currentCoroutineContext().ensureActive()
 +    val made = work.listFiles()?.filter { it.isFile && it.extension !in setOf("part", "ytdl") }.orEmpty()
@@ -560,11 +613,14 @@ index 0000000..702954f
 +    if (line.startsWith("[info]") && "subtitles" in line) return "Getting subtitles…" to last
 +    val found = Regex("(\\d+(?:\\.\\d+)?)%").find(line) ?: return null
 +    val percent = found.groupValues[1].toFloat().toInt().coerceIn(0, 100)
-+    // yt-dlp writes "at 2.0MiB/s", the turbo downloader writes "DL:2.0MiB".
++    // yt-dlp writes "at 2.0MiB/s", other downloaders write "DL:2.0MiB".
 +    val speed = Regex("(?: at +|DL:)([0-9.]+[KMG]?i?B)").find(line)?.groupValues?.get(1)
-+    val left = Regex("ETA[: ]([0-9hms:]+)").find(line)?.groupValues?.get(1)
++    // Android reads "[:" inside a pattern as a property class, so keep colons outside brackets.
++    val left = Regex("ETA(?::| )([0-9hms]+(?::[0-9]+)*)").find(line)?.groupValues?.get(1)
++    val size = Regex("of +~? *([0-9.]+[KMG]iB)").find(line)?.groupValues?.get(1)
 +    val text =
-+      listOfNotNull("$percent%", speed?.let { "$it/s" }, left?.let { "$it left" }).joinToString(" · ")
++      listOfNotNull("$percent%", size?.let { "of $it" }, speed?.let { "$it/s" }, left?.let { "$it left" })
++        .joinToString(" · ")
 +    return text to percent
 +  }
 +
@@ -581,10 +637,10 @@ index 0000000..702954f
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
 new file mode 100644
-index 0000000..8159fb1
+index 0000000..18eb821
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/DownloadSettingsScreens.kt
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,291 @@
 +package app.aryan447.mpvium.download
 +
 +import kotlinx.coroutines.withContext
@@ -745,7 +801,6 @@ index 0000000..8159fb1
 +  override fun Content() {
 +    val context = LocalContext.current
 +    Page("Downloads") {
-+      Toggle("Turbo download (several connections)", "turbo", DownloadSettings.flag(context, "turbo", true))
 +      Toggle("Wi-Fi only", "wifi_only", DownloadSettings.wifiOnly(context))
 +      Toggle("Hide new downloads from gallery apps", "hidden", DownloadSettings.hidden(context))
 +      Toggle("Save subtitle files beside videos", "subtitles", DownloadSettings.subtitles(context))
@@ -854,7 +909,9 @@ index 0000000..8159fb1
 +                  YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
 +                  engine = YoutubeDL.getInstance().versionName(context) ?: "Built in"
 +                  "yt-dlp is up to date"
-+                }.getOrElse { "Update failed: ${it.message}" }
++                }.getOrElse {
++                  "Update check failed: ${it.cause?.message ?: it.message}. The installed yt-dlp can still be used."
++                }
 +              }
 +            updating = false
 +          }
@@ -1647,14 +1704,13 @@ index 0000000..1114506
 +}
 diff --git a/app/src/main/java/app/aryan447/mpvium/download/Engine.kt b/app/src/main/java/app/aryan447/mpvium/download/Engine.kt
 new file mode 100644
-index 0000000..2f04aa6
+index 0000000..cc0e420
 --- /dev/null
 +++ b/app/src/main/java/app/aryan447/mpvium/download/Engine.kt
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,28 @@
 +package app.aryan447.mpvium.download
 +
 +import android.content.Context
-+import com.yausername.aria2c.Aria2c
 +import com.yausername.ffmpeg.FFmpeg
 +import com.yausername.youtubedl_android.YoutubeDL
 +
@@ -1667,7 +1723,6 @@ index 0000000..2f04aa6
 +    if (ready) return
 +    YoutubeDL.getInstance().init(context.applicationContext)
 +    FFmpeg.getInstance().init(context.applicationContext)
-+    Aria2c.getInstance().init(context.applicationContext)
 +    ready = true
 +  }
 +
@@ -2480,10 +2535,17 @@ index 467d404..87406cb 100644
    }
  }
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt
-index dfad6a4..a827e42 100644
+index dfad6a4..ffa5885 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt
 +++ b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainScreen.kt
-@@ -79,14 +79,12 @@ import androidx.compose.ui.semantics.Role
+@@ -1,5 +1,6 @@
+ package app.aryan447.mpvium.ui.browser
+ 
++import androidx.compose.foundation.background
+ import android.annotation.SuppressLint
+ import androidx.activity.compose.BackHandler
+ import androidx.compose.animation.AnimatedContent
+@@ -79,14 +80,12 @@ import androidx.compose.ui.semantics.Role
  import androidx.compose.ui.unit.Dp
  import androidx.compose.ui.unit.dp
  import app.aryan447.mpvium.R
@@ -2498,7 +2560,7 @@ index dfad6a4..a827e42 100644
  import app.aryan447.mpvium.ui.theme.DarkMode
  import app.aryan447.mpvium.ui.theme.GlassKind
  import app.aryan447.mpvium.ui.theme.LocalGlass
-@@ -103,10 +101,6 @@ import androidx.compose.ui.text.style.TextOverflow
+@@ -103,10 +102,6 @@ import androidx.compose.ui.text.style.TextOverflow
  import androidx.compose.ui.tooling.preview.Preview
  import app.aryan447.mpvium.ui.browser.playlist.PlaylistScreen
  import app.aryan447.mpvium.ui.streaming.more.MoreLibraryScreen
@@ -2509,7 +2571,7 @@ index dfad6a4..a827e42 100644
  import app.aryan447.mpvium.ui.utils.LocalBackStack
  import kotlinx.coroutines.flow.MutableStateFlow
  import kotlinx.coroutines.flow.StateFlow
-@@ -198,7 +192,6 @@ object MainScreen : Screen {
+@@ -198,7 +193,6 @@ object MainScreen : Screen {
      val pillNavigationBar by appearancePreferences.pillNavigationBar.collectAsState()
      val compactNavigationBar by appearancePreferences.compactNavigationBar.collectAsState()
      val bottomNavLabels by appearancePreferences.bottomNavLabels.collectAsState()
@@ -2517,7 +2579,7 @@ index dfad6a4..a827e42 100644
      val darkMode by appearancePreferences.darkMode.collectAsState()
      val isGlass = LocalGlass.current
      val systemDark = isSystemInDarkTheme()
-@@ -209,14 +202,7 @@ object MainScreen : Screen {
+@@ -209,14 +203,7 @@ object MainScreen : Screen {
      }
      val glassHaze = rememberGlassHazeState()
      val glassStyle = glassHazeStyle(isDark = isDark, kind = GlassKind.Bar)
@@ -2533,7 +2595,7 @@ index dfad6a4..a827e42 100644
  
      fun selectTab(index: Int) {
        if (selectedTabId != index) {
-@@ -266,14 +252,7 @@ object MainScreen : Screen {
+@@ -266,14 +253,7 @@ object MainScreen : Screen {
        tabRequest?.let { requested ->
          _tabRequest.value = null
          val target =
@@ -2549,7 +2611,16 @@ index dfad6a4..a827e42 100644
          if (selectedTabId != target) {
            selectedTabId = target
          }
-@@ -406,7 +385,9 @@ object MainScreen : Screen {
+@@ -348,7 +328,7 @@ object MainScreen : Screen {
+                 navItems.forEach { tab ->
+                   val navInteraction = remember(tab) { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                   NavigationRailItem(
+-                    icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
++                    icon = { TabIcon(tab) },
+                     label = if (bottomNavLabels != BottomNavLabels.Never) ({
+                       Text(
+                         text = stringResource(tab.labelRes),
+@@ -406,7 +386,9 @@ object MainScreen : Screen {
          AnimatedContent(
            targetState = selectedTabId,
            transitionSpec = {
@@ -2560,7 +2631,7 @@ index dfad6a4..a827e42 100644
                (
                  fadeIn(animationSpec = enterEffects) +
                    scaleIn(initialScale = 0.94f, animationSpec = enterSpatial)
-@@ -431,14 +412,13 @@ object MainScreen : Screen {
+@@ -431,14 +413,13 @@ object MainScreen : Screen {
                LocalNavigationBarHeight provides fabBottomPadding
              ) {
                when (targetTab) {
@@ -2581,7 +2652,29 @@ index dfad6a4..a827e42 100644
                }
              }
            }
-@@ -741,7 +721,7 @@ internal fun MainBottomBarPreviewLayout(
+@@ -473,7 +454,7 @@ private fun BottomNavItems(
+       Modifier
+     }
+     ShortNavigationBarItem(
+-      icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
++      icon = { TabIcon(tab) },
+       label = if (showLabel) ({
+         Text(
+           text = stringResource(tab.labelRes),
+@@ -571,11 +552,7 @@ private fun MainBottomBar(
+               val showLabel = labelMode == BottomNavLabels.Selected && isSelected
+               CompactPillNavItem(
+                 icon = {
+-                  Icon(
+-                    tab.icon,
+-                    contentDescription = stringResource(tab.labelRes),
+-                    modifier = Modifier.size(24.dp),
+-                  )
++                  TabIcon(tab, Modifier.size(24.dp))
+                 },
+                 label = if (showLabel) ({
+                   Text(
+@@ -741,7 +718,7 @@ internal fun MainBottomBarPreviewLayout(
  private fun MainBottomBarFiveTabsPillAlwaysPreview() {
    MaterialTheme {
      MainBottomBarPreviewLayout(
@@ -2590,7 +2683,7 @@ index dfad6a4..a827e42 100644
        selectedCanonicalIndex = 5,
        labelMode = BottomNavLabels.Always,
        pillNavigationBar = true,
-@@ -754,7 +734,7 @@ private fun MainBottomBarFiveTabsPillAlwaysPreview() {
+@@ -754,7 +731,7 @@ private fun MainBottomBarFiveTabsPillAlwaysPreview() {
  private fun MainBottomBarFiveTabsPillSelectedPreview() {
    MaterialTheme {
      MainBottomBarPreviewLayout(
@@ -2599,7 +2692,7 @@ index dfad6a4..a827e42 100644
        selectedCanonicalIndex = 5,
        labelMode = BottomNavLabels.Selected,
        pillNavigationBar = true,
-@@ -767,7 +747,7 @@ private fun MainBottomBarFiveTabsPillSelectedPreview() {
+@@ -767,7 +744,7 @@ private fun MainBottomBarFiveTabsPillSelectedPreview() {
  private fun MainBottomBarFiveTabsPillNeverPreview() {
    MaterialTheme {
      MainBottomBarPreviewLayout(
@@ -2608,7 +2701,7 @@ index dfad6a4..a827e42 100644
        selectedCanonicalIndex = 5,
        labelMode = BottomNavLabels.Never,
        pillNavigationBar = true,
-@@ -780,7 +760,7 @@ private fun MainBottomBarFiveTabsPillNeverPreview() {
+@@ -780,7 +757,7 @@ private fun MainBottomBarFiveTabsPillNeverPreview() {
  private fun MainBottomBarFiveTabsWidePillSelectedPreview() {
    MaterialTheme {
      MainBottomBarPreviewLayout(
@@ -2617,7 +2710,7 @@ index dfad6a4..a827e42 100644
        selectedCanonicalIndex = 1,
        labelMode = BottomNavLabels.Selected,
        pillNavigationBar = true,
-@@ -793,7 +773,7 @@ private fun MainBottomBarFiveTabsWidePillSelectedPreview() {
+@@ -793,10 +770,34 @@ private fun MainBottomBarFiveTabsWidePillSelectedPreview() {
  private fun MainBottomBarFiveTabsStandardAlwaysPreview() {
    MaterialTheme {
      MainBottomBarPreviewLayout(
@@ -2626,6 +2719,33 @@ index dfad6a4..a827e42 100644
        selectedCanonicalIndex = 5,
        labelMode = BottomNavLabels.Always,
        pillNavigationBar = false,
+     )
+   }
+ }
++
++/** A tab's icon, with a red dot on Queue while something is downloading or waiting. */
++@Composable
++private fun TabIcon(tab: MainTab, modifier: Modifier = Modifier) {
++  val context = androidx.compose.ui.platform.LocalContext.current
++  androidx.compose.runtime.LaunchedEffect(Unit) { app.aryan447.mpvium.download.DownloadQueue.load(context) }
++  val items by app.aryan447.mpvium.download.DownloadQueue.items.collectAsState()
++  val busy =
++    tab == MainTab.MOVIES &&
++      items.any {
++        it.state == app.aryan447.mpvium.download.DownloadState.Running ||
++          it.state == app.aryan447.mpvium.download.DownloadState.Waiting
++      }
++  androidx.compose.foundation.layout.Box {
++    Icon(tab.icon, contentDescription = stringResource(tab.labelRes), modifier = modifier)
++    if (busy) {
++      androidx.compose.foundation.layout.Box(
++        Modifier.align(androidx.compose.ui.Alignment.TopEnd)
++          .size(9.dp)
++          .background(androidx.compose.ui.graphics.Color.Red, androidx.compose.foundation.shape.CircleShape),
++      )
++    }
++  }
++}
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt b/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt
 index 84a9b8d..6c57b4e 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/browser/MainTabs.kt
@@ -3045,6 +3165,160 @@ index 0000000..5671343
 +    }
 +  }
 +}
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/LevelRing.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/LevelRing.kt
+new file mode 100644
+index 0000000..05ee8d8
+--- /dev/null
++++ b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/LevelRing.kt
+@@ -0,0 +1,38 @@
++package app.aryan447.mpvium.ui.player.controls
++
++import androidx.annotation.DrawableRes
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.material3.CircularProgressIndicator
++import androidx.compose.material3.Icon
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.res.painterResource
++import androidx.compose.ui.unit.dp
++
++/** Volume or brightness shown as a ring in the middle of the video. */
++@Composable
++internal fun LevelRing(@DrawableRes icon: Int, fraction: Float, percent: Int) {
++  Column(horizontalAlignment = Alignment.CenterHorizontally) {
++    Box(
++      Modifier.size(76.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape),
++      contentAlignment = Alignment.Center,
++    ) {
++      CircularProgressIndicator(
++        progress = { fraction.coerceIn(0f, 1f) },
++        modifier = Modifier.size(76.dp),
++        strokeWidth = 5.dp,
++        trackColor = Color.Transparent,
++      )
++      Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
++    }
++    Text("$percent%", color = Color.White, style = MaterialTheme.typography.labelLarge)
++  }
++}
+diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/PlayerControls.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/PlayerControls.kt
+index 7f644b3..26ae417 100644
+--- a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/PlayerControls.kt
++++ b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/PlayerControls.kt
+@@ -634,84 +634,38 @@ fun PlayerControls(
+         val areSlidersShown = isBrightnessSliderShown || isVolumeSliderShown
+ 
+         AnimatedVisibility(
+-          isBrightnessSliderShown && (!isModern || !controlsShown),
+-          enter =
+-            if (!reduceMotion) {
+-              slideInHorizontally(playerControlsEnterAnimationSpec()) {
+-                if (swapVolumeAndBrightness) -it else it
+-              } + fadeIn(playerControlsEnterAnimationSpec())
+-            } else {
+-              fadeIn(playerControlsEnterAnimationSpec())
+-            },
+-          exit =
+-            if (!reduceMotion) {
+-              slideOutHorizontally(playerControlsExitAnimationSpec()) {
+-                if (swapVolumeAndBrightness) -it else it
+-              } + fadeOut(playerControlsExitAnimationSpec())
+-            } else {
+-              fadeOut(playerControlsExitAnimationSpec())
+-            },
++          isBrightnessSliderShown,
++          enter = fadeIn(playerControlsEnterAnimationSpec()),
++          exit = fadeOut(playerControlsExitAnimationSpec()),
+           modifier =
+             Modifier.constrainAs(brightnessSlider) {
+-              if (swapVolumeAndBrightness) {
+-                start.linkTo(parent.start, if (isPortrait) spacing.large else spacing.extraLarge)
+-              } else {
+-                end.linkTo(parent.end, if (isPortrait) spacing.large else spacing.extraLarge)
+-              }
+-              top.linkTo(parent.top, spacing.larger)
+-              bottom.linkTo(parent.bottom, spacing.extraLarge + tabletBottomOffset)
++              start.linkTo(parent.start)
++              end.linkTo(parent.end)
++              top.linkTo(parent.top)
++              bottom.linkTo(parent.bottom)
+             },
+-        ) { BrightnessSlider(brightness, 0f..1f, seekbarStyle = brightnessSliderStyle, overscroll = brightnessOverscroll) }
++        ) {
++          LevelRing(app.aryan447.mpvium.R.drawable.ic_level_brightness, brightness, (brightness * 100).toInt())
++        }
+ 
+         AnimatedVisibility(
+-          isVolumeSliderShown && (!isModern || !controlsShown),
+-          enter =
+-            if (!reduceMotion) {
+-              slideInHorizontally(playerControlsEnterAnimationSpec()) {
+-                if (swapVolumeAndBrightness) it else -it
+-              } + fadeIn(playerControlsEnterAnimationSpec())
+-            } else {
+-              fadeIn(playerControlsEnterAnimationSpec())
+-            },
+-          exit =
+-            if (!reduceMotion) {
+-              slideOutHorizontally(playerControlsExitAnimationSpec()) {
+-                if (swapVolumeAndBrightness) it else -it
+-              } + fadeOut(playerControlsExitAnimationSpec())
+-            } else {
+-              fadeOut(playerControlsExitAnimationSpec())
+-            },
++          isVolumeSliderShown,
++          enter = fadeIn(playerControlsEnterAnimationSpec()),
++          exit = fadeOut(playerControlsExitAnimationSpec()),
+           modifier =
+             Modifier.constrainAs(volumeSlider) {
+-              if (swapVolumeAndBrightness) {
+-                end.linkTo(parent.end, if (isPortrait) spacing.large else spacing.extraLarge)
+-              } else {
+-                start.linkTo(parent.start, if (isPortrait) spacing.large else spacing.extraLarge)
+-              }
+-              top.linkTo(parent.top, spacing.larger)
+-              bottom.linkTo(parent.bottom, spacing.extraLarge + tabletBottomOffset)
++              start.linkTo(parent.start)
++              end.linkTo(parent.end)
++              top.linkTo(parent.top)
++              bottom.linkTo(parent.bottom)
+             },
+         ) {
+-          val boostCap by audioPreferences.volumeBoostCap.collectAsState()
+-          val displayVolumeAsPercentage by playerPreferences.displayVolumeAsPercentage.collectAsState()
+           val volumeMinLimit by audioPreferences.volumeMinLimit.collectAsState()
+           val volumeMaxLimit by audioPreferences.volumeMaxLimit.collectAsState()
+-
+-          // Show if boost is allowed (boostCap > 0) OR if we are currently boosted (> 100)
+-          val currentBoost = (mpvVolume ?: 100) - 100
+-          val showBoost = boostCap > 0 || currentBoost > 0
+-          val effBoostCap = maxOf(boostCap, currentBoost)
+-
+-          VolumeSlider(
+-            volume,
+-            mpvVolume = mpvVolume ?: 100,
+-            range = viewModel.volumeRangeSteps(volumeMinLimit, volumeMaxLimit),
+-            boostRange = if (showBoost) 0..effBoostCap else null,
+-            displayAsPercentage = displayVolumeAsPercentage,
+-            seekbarStyle = volumeSliderStyle,
+-            preciseVolume = preciseVolume,
+-            overscroll = volumeOverscroll,
+-          )
++          val top = viewModel.volumeRangeSteps(volumeMinLimit, volumeMaxLimit).last.coerceAtLeast(1)
++          val boosted = (mpvVolume ?: 100) > 100
++          val percent = if (boosted) mpvVolume ?: 100 else volume * 100 / top
++          LevelRing(app.aryan447.mpvium.R.drawable.ic_level_volume, percent / 100f, percent)
+         }
+ 
+         val holdForMultipleSpeed by playerPreferences.holdForMultipleSpeed.collectAsState()
 diff --git a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/PlayerControlsShared.kt b/app/src/main/java/app/aryan447/mpvium/ui/player/controls/PlayerControlsShared.kt
 index 788eb50..278a510 100644
 --- a/app/src/main/java/app/aryan447/mpvium/ui/player/controls/PlayerControlsShared.kt
@@ -4226,6 +4500,32 @@ index 1779a30..fb86c4a 100644
      )
      val isAutoUpdateEnabled: StateFlow<Boolean> = _isAutoUpdateEnabled.asStateFlow()
  
+diff --git a/app/src/main/res/drawable/ic_level_brightness.xml b/app/src/main/res/drawable/ic_level_brightness.xml
+new file mode 100644
+index 0000000..d6615b2
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_level_brightness.xml
+@@ -0,0 +1,7 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++  <path android:fillColor="#FFFFFFFF" android:pathData="M12,7a5,5 0,1 0,0.01 0zM11,1h2v4h-2zM11,19h2v4h-2zM1,11h4v2H1zM19,11h4v2h-4zM4.2,5.6l1.4,-1.4 2.8,2.8L7,8.4zM15.6,17l1.4,-1.4 2.8,2.8 -1.4,1.4zM4.2,18.4L7,15.6 8.4,17l-2.8,2.8zM15.6,7l2.8,-2.8 1.4,1.4L17,8.4z" />
++</vector>
+diff --git a/app/src/main/res/drawable/ic_level_volume.xml b/app/src/main/res/drawable/ic_level_volume.xml
+new file mode 100644
+index 0000000..07f98a1
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_level_volume.xml
+@@ -0,0 +1,7 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++  <path android:fillColor="#FFFFFFFF" android:pathData="M3,9v6h4l5,5V4L7,9H3zM16.5,12c0,-1.8 -1,-3.3 -2.5,-4v8c1.5,-0.7 2.5,-2.2 2.5,-4z" />
++</vector>
 diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
 index 46cccd4..1b0f2d5 100644
 --- a/app/src/main/res/values-ar/strings.xml
